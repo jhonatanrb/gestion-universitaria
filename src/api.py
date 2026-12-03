@@ -2381,3 +2381,19 @@ def actualizar_roles_usuario(
         "correo": usuario["correo"],
         "roles": roles_finales,
     }
+
+
+@app.get("/personas")
+def listar_personas(current_user: dict[str, Any] = Depends(get_current_user)):
+    with get_db_connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id_usuario, codigo_institucional, nombre_completo
+                FROM usuarios
+                WHERE activo = TRUE
+                ORDER BY id_usuario ASC
+                """
+            )
+            rows = cur.fetchall()
+    return {"personas": rows}

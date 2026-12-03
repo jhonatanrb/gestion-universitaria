@@ -434,3 +434,16 @@ tbody tr:hover { background: #faf9f5; }
   .rail-btn { width: auto; }
   .split-grid { grid-template-columns: 1fr; }
 }
+
+.stage-body {
+  max-width: 1560px;
+}
+
+#tab-grupos .panel-top + .table-box th,
+#tab-grupos .panel-top + .table-box td {
+  padding: 0.85rem 0.95rem;
+}
+
+#tab-grupos .table-box {
+  min-height: 260px;
+}

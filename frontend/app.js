@@ -77,6 +77,16 @@ function getRoles() {
   return new Set(state.usuario?.roles || []);
 }
 
+function isOnlyDocente() {
+  const roles = getRoles();
+  return roles.has("DOCENTE") && !roles.has("ADMINISTRATIVO");
+}
+
+function isOnlyEstudiante() {
+  const roles = getRoles();
+  return roles.has("ESTUDIANTE") && !roles.has("ADMINISTRATIVO") && !roles.has("DOCENTE");
+}
+
 function activarTab(tabName) {
   const targetTab =
     document.querySelector(`.rail-btn[data-tab="${tabName}"]:not(.hidden)`) ||
@@ -91,8 +101,32 @@ function activarTab(tabName) {
   if (panel) panel.classList.add("active");
 
   const meta = TAB_META[realName] || { title: realName, subtitle: "" };
-  if (el("pageTitle")) el("pageTitle").textContent = meta.title;
-  if (el("pageSubtitle")) el("pageSubtitle").textContent = meta.subtitle;
+  if (el("pageTitle")) {
+    if (realName === "grupos" && isOnlyDocente()) {
+      el("pageTitle").textContent = "Mis Asignaciones";
+    } else if (realName === "grupos" && isOnlyEstudiante()) {
+      el("pageTitle").textContent = "Mis Grupos";
+    } else {
+      el("pageTitle").textContent = meta.title;
+    }
+  }
+  if (el("pageSubtitle")) {
+    const roles = getRoles();
+    const isAdmin = roles.has("ADMINISTRATIVO");
+    if (realName === "materias" && !isAdmin && roles.has("DOCENTE") && roles.has("ESTUDIANTE")) {
+      el("pageSubtitle").textContent = "Materias asignadas y matriculadas de tu cuenta";
+    } else if (realName === "materias" && !isAdmin && roles.has("DOCENTE")) {
+      el("pageSubtitle").textContent = "Materias asignadas a tu cuenta docente";
+    } else if (realName === "materias" && !isAdmin && roles.has("ESTUDIANTE")) {
+      el("pageSubtitle").textContent = "Materias matriculadas de tu cuenta";
+    } else if (realName === "grupos" && isOnlyDocente()) {
+      el("pageSubtitle").textContent = "Materias y grupos asignados a tu cuenta docente";
+    } else if (realName === "grupos" && isOnlyEstudiante()) {
+      el("pageSubtitle").textContent = "Grupos en los que te encuentras matriculado";
+    } else {
+      el("pageSubtitle").textContent = meta.subtitle;
+    }
+  }
 }
 
 function applyRoleVisibility() {
@@ -114,6 +148,8 @@ function applyRoleVisibility() {
   const activePanel = document.querySelector(".tab-panel.active");
   if (!activePanel || activePanel.classList.contains("hidden")) {
     activarTab("materias");
+  } else {
+    activarTab(activePanel.id.replace("tab-", ""));
   }
 }
 
@@ -129,7 +165,9 @@ async function apiFetch(path, options = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const detail = typeof data.detail === "string" ? data.detail : `Error HTTP ${res.status}`;
-    throw new Error(detail);
+    const err = new Error(detail);
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
@@ -140,6 +178,7 @@ function renderSession() {
   el("appSection").classList.toggle("hidden", !loggedIn);
 
   if (loggedIn) {
+    showBanner("");
     const rolesTexto = (state.usuario.roles || []).join(", ") || "SIN ROL";
     const nombreMostrar = state.usuario.nombre_completo || state.usuario.correo || "Usuario";
     const correoMostrar = state.usuario.correo || "—";
@@ -160,124 +199,241 @@ function formatMateriaLabel(idMateria) {
 }
 
 function formatUsuarioLabel(idUsuario) {
-  const u = state.usuariosById[idUsuario];
-  if (!u) return `#${idUsuario}`;
-  return `${u.nombre_completo} (#${idUsuario})`;
+  if (idUsuario == null) return "-";
+  const numId = Number(idUsuario);
+  if (state.usuario && Number(state.usuario.id_usuario) === numId) {
+    return `${state.usuario.nombre_completo || state.usuario.correo} (#${numId})`;
+  }
+  const u = state.usuariosById[numId];
+  if (!u) return `#${numId}`;
+  return `${u.nombre_completo} (#${numId})`;
+}
+
+async function cargarDirectorioPersonas() {
+  try {
+    const data = await apiFetch("/personas");
+    const rows = data.personas || [];
+    rows.forEach((p) => {
+      const id = Number(p.id_usuario);
+      state.usuariosById[id] = {
+        ...(state.usuariosById[id] || {}),
+        id_usuario: id,
+        nombre_completo: p.nombre_completo,
+        codigo_institucional: p.codigo_institucional,
+      };
+    });
+  } catch {
+    // Si no existe o no responde, se mantiene lo que haya en state.usuariosById
+  }
 }
 
 async function cargarMaterias() {
-  const rows = await apiFetch("/materias");
-  state.materiasById = {};
-  rows.forEach((m) => {
-    state.materiasById[m.id_materia] = m;
-  });
+  try {
+    const allMaterias = await apiFetch("/materias");
+    state.materiasById = {};
+    allMaterias.forEach((m) => {
+      state.materiasById[m.id_materia] = m;
+    });
 
-  const isAdmin = getRoles().has("ADMINISTRATIVO");
-  el("materiasBody").innerHTML = rows.map((m) => `
-    <tr>
-      <td><strong>#${m.id_materia}</strong></td>
-      <td><span class="pill">${m.codigo_materia}</span></td>
-      <td>${m.nombre}</td>
-      <td>${m.creditos}</td>
-      <td>${isAdmin ? `<button class="btn btn-danger" onclick="eliminarMateria(${m.id_materia})">Eliminar</button>` : "-"}</td>
-    </tr>
-  `).join("") || `<tr><td colspan="5">Sin materias registradas</td></tr>`;
+    const roles = getRoles();
+    const isAdmin = roles.has("ADMINISTRATIVO");
+    const isDocente = roles.has("DOCENTE");
+    const isEstudiante = roles.has("ESTUDIANTE");
+    const userId = Number(state.usuario?.id_usuario);
+
+    let visibleRows = allMaterias;
+    let emptyMsg = "Sin materias registradas";
+
+    if (!isAdmin) {
+      const grupos = await apiFetch("/grupos").catch(() => []);
+      const grupoToMateria = new Map(
+        grupos.map((g) => [Number(g.id_grupo), Number(g.id_materia)])
+      );
+
+      const allowedMateriaIds = new Set();
+
+      if (isDocente) {
+        grupos
+          .filter((g) => Number(g.id_docente) === userId)
+          .forEach((g) => allowedMateriaIds.add(Number(g.id_materia)));
+        emptyMsg = "No tienes materias asignadas";
+      }
+
+      if (isEstudiante) {
+        const inscripciones = await apiFetch("/inscripciones").catch(() => []);
+        inscripciones
+          .filter((ins) => Number(ins.id_estudiante) === userId)
+          .forEach((ins) => {
+            const idMat = grupoToMateria.get(Number(ins.id_grupo));
+            if (idMat != null) allowedMateriaIds.add(idMat);
+          });
+        if (!isDocente) {
+          emptyMsg = "No tienes materias matriculadas";
+        }
+      }
+
+      visibleRows = allMaterias.filter((m) => allowedMateriaIds.has(Number(m.id_materia)));
+    }
+
+    el("materiasBody").innerHTML = visibleRows.map((m) => `
+      <tr>
+        <td><strong>#${m.id_materia}</strong></td>
+        <td><span class="pill">${m.codigo_materia}</span></td>
+        <td>${m.nombre}</td>
+        <td>${m.creditos}</td>
+        <td>${isAdmin ? `<button class="btn btn-danger" onclick="eliminarMateria(${m.id_materia})">Eliminar</button>` : "-"}</td>
+      </tr>
+    `).join("") || `<tr><td colspan="5">${emptyMsg}</td></tr>`;
+  } catch {
+    el("materiasBody").innerHTML = `<tr><td colspan="5">Sin materias disponibles</td></tr>`;
+  }
 }
 
 async function cargarGrupos() {
-  const rows = await apiFetch("/grupos");
-  const isAdmin = getRoles().has("ADMINISTRATIVO");
-  el("gruposBody").innerHTML = rows.map((g) => `
-    <tr>
-      <td><strong>#${g.id_grupo}</strong></td>
-      <td>${formatMateriaLabel(g.id_materia)}</td>
-      <td><span class="pill">${g.codigo_grupo}</span></td>
-      <td>${formatUsuarioLabel(g.id_docente)}</td>
-      <td>#${g.id_periodo}</td>
-      <td>${g.cupo_maximo}</td>
-      <td>${g.horario_texto}</td>
-      <td>${isAdmin ? `<button class="btn btn-danger" onclick="eliminarGrupo(${g.id_grupo})">Eliminar</button>` : "-"}</td>
-    </tr>
-  `).join("") || `<tr><td colspan="8">Sin grupos registrados</td></tr>`;
+  try {
+    let rows = await apiFetch("/grupos");
+    const roles = getRoles();
+    const isAdmin = roles.has("ADMINISTRATIVO");
+    const isDocente = roles.has("DOCENTE");
+    const isEstudiante = roles.has("ESTUDIANTE");
+    const userId = Number(state.usuario?.id_usuario);
+
+    let emptyMsg = "Sin grupos registrados";
+
+    if (!isAdmin) {
+      const allowedGroupIds = new Set();
+
+      if (isDocente) {
+        rows
+          .filter((g) => Number(g.id_docente) === userId)
+          .forEach((g) => allowedGroupIds.add(Number(g.id_grupo)));
+        emptyMsg = "No tienes grupos asignados";
+      }
+
+      if (isEstudiante) {
+        const inscripciones = await apiFetch("/inscripciones").catch(() => []);
+        inscripciones
+          .filter((ins) => Number(ins.id_estudiante) === userId)
+          .forEach((ins) => allowedGroupIds.add(Number(ins.id_grupo)));
+        if (!isDocente) {
+          emptyMsg = "No tienes grupos matriculados";
+        }
+      }
+
+      rows = rows.filter((g) => allowedGroupIds.has(Number(g.id_grupo)));
+    }
+
+    el("gruposBody").innerHTML = rows.map((g) => `
+      <tr>
+        <td><strong>#${g.id_grupo}</strong></td>
+        <td>${formatMateriaLabel(g.id_materia)}</td>
+        <td><span class="pill">${g.codigo_grupo}</span></td>
+        <td>${formatUsuarioLabel(g.id_docente)}</td>
+        <td>#${g.id_periodo}</td>
+        <td>${g.cupo_maximo}</td>
+        <td>${g.horario_texto}</td>
+        <td>${isAdmin ? `<button class="btn btn-danger" onclick="eliminarGrupo(${g.id_grupo})">Eliminar</button>` : "-"}</td>
+      </tr>
+    `).join("") || `<tr><td colspan="8">${emptyMsg}</td></tr>`;
+  } catch {
+    el("gruposBody").innerHTML = `<tr><td colspan="8">No se pudieron cargar los grupos</td></tr>`;
+  }
 }
 
 async function cargarInscripciones() {
-  const rows = await apiFetch("/inscripciones");
-  el("inscripcionesBody").innerHTML = rows.map((i) => `
-    <tr>
-      <td><strong>#${i.id_inscripcion}</strong></td>
-      <td>${formatUsuarioLabel(i.id_estudiante)}</td>
-      <td>#${i.id_grupo}</td>
-      <td><span class="pill">${i.estado}</span></td>
-      <td>${i.nota_final ?? "-"}</td>
-    </tr>
-  `).join("") || `<tr><td colspan="5">Sin inscripciones registradas</td></tr>`;
+  try {
+    const rows = await apiFetch("/inscripciones");
+    el("inscripcionesBody").innerHTML = rows.map((i) => `
+      <tr>
+        <td><strong>#${i.id_inscripcion}</strong></td>
+        <td>${formatUsuarioLabel(i.id_estudiante)}</td>
+        <td>#${i.id_grupo}</td>
+        <td><span class="pill">${i.estado}</span></td>
+        <td>${i.nota_final ?? "-"}</td>
+      </tr>
+    `).join("") || `<tr><td colspan="5">Sin inscripciones registradas</td></tr>`;
+  } catch {
+    el("inscripcionesBody").innerHTML = `<tr><td colspan="5">Sin inscripciones disponibles</td></tr>`;
+  }
 }
 
 async function cargarNotas() {
-  const rows = await apiFetch("/notas");
-  el("notasBody").innerHTML = rows.map((n) => `
-    <tr>
-      <td><strong>#${n.id_inscripcion}</strong></td>
-      <td>${formatUsuarioLabel(n.id_estudiante)}</td>
-      <td>#${n.id_grupo}</td>
-      <td><strong>${n.nota_final ?? "-"}</strong></td>
-      <td><span class="pill">${n.estado}</span></td>
-    </tr>
-  `).join("") || `<tr><td colspan="5">Sin calificaciones registradas</td></tr>`;
+  try {
+    const rows = await apiFetch("/notas");
+    el("notasBody").innerHTML = rows.map((n) => `
+      <tr>
+        <td><strong>#${n.id_inscripcion}</strong></td>
+        <td>${formatUsuarioLabel(n.id_estudiante)}</td>
+        <td>#${n.id_grupo}</td>
+        <td><strong>${n.nota_final ?? "-"}</strong></td>
+        <td><span class="pill">${n.estado}</span></td>
+      </tr>
+    `).join("") || `<tr><td colspan="5">Sin calificaciones registradas</td></tr>`;
+  } catch {
+    el("notasBody").innerHTML = `<tr><td colspan="5">Sin calificaciones disponibles</td></tr>`;
+  }
 }
 
 async function cargarFacturas() {
-  const rows = await apiFetch("/facturas");
-  el("facturasBody").innerHTML = rows.map((f) => `
-    <tr>
-      <td><strong>#${f.id_factura}</strong></td>
-      <td>${formatUsuarioLabel(f.id_estudiante)}</td>
-      <td>#${f.id_periodo}</td>
-      <td>$${Number(f.monto).toLocaleString("es-CO")}</td>
-      <td><span class="pill">${f.estado}</span></td>
-      <td>${f.soporte_pago_ref || "-"}</td>
-      <td>${f.fecha_vencimiento}</td>
-    </tr>
-  `).join("") || `<tr><td colspan="7">Sin facturas registradas para este usuario</td></tr>`;
+  try {
+    const rows = await apiFetch("/facturas");
+    el("facturasBody").innerHTML = rows.map((f) => `
+      <tr>
+        <td><strong>#${f.id_factura}</strong></td>
+        <td>${formatUsuarioLabel(f.id_estudiante)}</td>
+        <td>#${f.id_periodo}</td>
+        <td>$${Number(f.monto).toLocaleString("es-CO")}</td>
+        <td><span class="pill">${f.estado}</span></td>
+        <td>${f.soporte_pago_ref || "-"}</td>
+        <td>${f.fecha_vencimiento}</td>
+      </tr>
+    `).join("") || `<tr><td colspan="7">Sin facturas registradas para este usuario</td></tr>`;
+  } catch {
+    el("facturasBody").innerHTML = `<tr><td colspan="7">Sin facturas disponibles</td></tr>`;
+  }
 }
 
 async function cargarUsuarios() {
   if (!getRoles().has("ADMINISTRATIVO")) return;
-  const data = await apiFetch("/usuarios");
-  const rows = data.usuarios || [];
-  state.usuariosById = {};
-  rows.forEach((u) => {
-    state.usuariosById[u.id_usuario] = u;
-  });
+  try {
+    const data = await apiFetch("/usuarios");
+    const rows = data.usuarios || [];
+    rows.forEach((u) => {
+      const id = Number(u.id_usuario);
+      state.usuariosById[id] = {
+        ...(state.usuariosById[id] || {}),
+        ...u,
+        id_usuario: id,
+      };
+    });
 
-  el("usuariosBody").innerHTML = rows.map((u) => `
-    <tr>
-      <td><strong>#${u.id_usuario}</strong></td>
-      <td>${u.codigo_institucional}</td>
-      <td>${u.nombre_completo}</td>
-      <td>${u.correo}</td>
-      <td>${(u.roles || []).map((r) => `<span class="pill">${r}</span>`).join(" ") || "-"}</td>
-      <td>${u.activo ? "Sí" : "No"}</td>
-    </tr>
-  `).join("") || `<tr><td colspan="6">Sin usuarios registrados</td></tr>`;
+    el("usuariosBody").innerHTML = rows.map((u) => `
+      <tr>
+        <td><strong>#${u.id_usuario}</strong></td>
+        <td>${u.codigo_institucional}</td>
+        <td>${u.nombre_completo}</td>
+        <td>${u.correo}</td>
+        <td>${(u.roles || []).map((r) => `<span class="pill">${r}</span>`).join(" ") || "-"}</td>
+        <td>${u.activo ? "Sí" : "No"}</td>
+      </tr>
+    `).join("") || `<tr><td colspan="6">Sin usuarios registrados</td></tr>`;
+  } catch {
+    el("usuariosBody").innerHTML = `<tr><td colspan="6">Sin usuarios disponibles</td></tr>`;
+  }
 }
 
 async function cargarTodo() {
-  try {
-    await cargarMaterias();
-    if (getRoles().has("ADMINISTRATIVO")) {
-      await cargarUsuarios();
-    }
-    await Promise.all([
-      cargarGrupos(),
-      cargarInscripciones(),
-      cargarNotas(),
-      cargarFacturas(),
-    ]);
-  } catch (err) {
-    showBanner(err.message, true);
+  await cargarDirectorioPersonas();
+  await cargarMaterias();
+  if (getRoles().has("ADMINISTRATIVO")) {
+    await cargarUsuarios();
   }
+  await Promise.all([
+    cargarGrupos(),
+    cargarInscripciones(),
+    cargarNotas(),
+    cargarFacturas(),
+  ]);
 }
 
 window.eliminarMateria = async (id) => {
