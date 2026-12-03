@@ -1,4 +1,5 @@
-﻿from typing import Any
+﻿from datetime import date
+from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from psycopg.rows import dict_row
@@ -11,7 +12,7 @@ from src.rbac import PermissionDeniedError
 
 app = FastAPI(
     title="API Gestión Universitaria",
-    version="0.4.0",
+    version="0.6.0",
     description="Backend con PostgreSQL, JWT, RBAC y auditoría.",
 )
 
@@ -64,6 +65,34 @@ class InscripcionCreate(BaseModel):
 class InscripcionUpdate(BaseModel):
     estado: str | None = Field(default=None, min_length=2, max_length=30)
     nota_final: float | None = Field(default=None, ge=0.0, le=5.0)
+
+
+class NotaCreate(BaseModel):
+    id_estudiante: int = Field(..., ge=1)
+    id_grupo: int = Field(..., ge=1)
+    nota_final: float | None = Field(default=None, ge=0.0, le=5.0)
+    estado: str | None = Field(default=None, min_length=2, max_length=30)
+
+
+class NotaUpdate(BaseModel):
+    nota_final: float | None = Field(default=None, ge=0.0, le=5.0)
+    estado: str | None = Field(default=None, min_length=2, max_length=30)
+
+
+class FacturaCreate(BaseModel):
+    id_estudiante: int = Field(..., ge=1)
+    id_periodo: int = Field(..., ge=1)
+    monto: float = Field(..., gt=0)
+    estado: str = Field(default="PENDIENTE", min_length=2, max_length=30)
+    soporte_pago_ref: str | None = Field(default=None, max_length=150)
+    fecha_vencimiento: date
+
+
+class FacturaUpdate(BaseModel):
+    monto: float | None = Field(default=None, gt=0)
+    estado: str | None = Field(default=None, min_length=2, max_length=30)
+    soporte_pago_ref: str | None = Field(default=None, max_length=150)
+    fecha_vencimiento: date | None = None
 
 
 def _get_client_ip(request: Request) -> str:
@@ -127,6 +156,14 @@ def _check_roles_or_audit(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Acceso denegado. Se requiere uno de los roles: {sorted(allowed_roles)}.",
         )
+
+
+def _calcular_estado_nota(nota_final: float | None, estado_enviado: str | None) -> str:
+    if estado_enviado is not None:
+        return estado_enviado.strip().upper()
+    if nota_final is None:
+        return "INSCRITO"
+    return "APROBADO" if nota_final >= 3.0 else "REPROBADO"
 
 
 @app.get("/health")
@@ -1123,3 +1160,842 @@ def eliminar_inscripcion(
         resultado="EXITO",
     )
     return {"mensaje": "Inscripción eliminada correctamente.", "id_inscripcion": id_inscripcion}
+
+
+# --- CRUD NOTAS ---
+
+@app.get("/notas")
+def listar_notas(
+    request: Request,
+    current_user: dict[str, Any] = Depends(get_current_user),
+):
+    ip = _get_client_ip(request)
+    _check_roles_or_audit(
+        user=current_user,
+        allowed_roles={"ESTUDIANTE", "DOCENTE", "ADMINISTRATIVO"},
+        accion="LISTAR_NOTAS",
+        recurso="notas",
+        ip_origen=ip,
+    )
+    roles = set(current_user.get("roles", []))
+    user_id = current_user.get("id_usuario")
+
+    with get_db_connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            if "ADMINISTRATIVO" in roles:
+                cur.execute(
+                    """
+                    SELECT
+                        i.id_inscripcion,
+                        i.id_estudiante,
+                        i.id_grupo,
+                        g.id_docente,
+                        i.nota_final,
+                        i.estado,
+                        i.fecha_registro
+                    FROM inscripciones i
+                    JOIN grupos g ON g.id_grupo = i.id_grupo
+                    ORDER BY i.id_inscripcion ASC
+                    """
+                )
+            elif "DOCENTE" in roles:
+                cur.execute(
+                    """
+                    SELECT
+                        i.id_inscripcion,
+                        i.id_estudiante,
+                        i.id_grupo,
+                        g.id_docente,
+                        i.nota_final,
+                        i.estado,
+                        i.fecha_registro
+                    FROM inscripciones i
+                    JOIN grupos g ON g.id_grupo = i.id_grupo
+                    WHERE g.id_docente = %s
+                    ORDER BY i.id_inscripcion ASC
+                    """,
+                    (user_id,),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT
+                        i.id_inscripcion,
+                        i.id_estudiante,
+                        i.id_grupo,
+                        g.id_docente,
+                        i.nota_final,
+                        i.estado,
+                        i.fecha_registro
+                    FROM inscripciones i
+                    JOIN grupos g ON g.id_grupo = i.id_grupo
+                    WHERE i.id_estudiante = %s
+                    ORDER BY i.id_inscripcion ASC
+                    """,
+                    (user_id,),
+                )
+            notas = cur.fetchall()
+
+    _audit_log(
+        id_usuario=user_id,
+        accion="LISTAR_NOTAS",
+        recurso_afectado="notas",
+        ip_origen=ip,
+        resultado="EXITO",
+    )
+    return notas
+
+
+@app.get("/notas/{id_inscripcion}")
+def obtener_nota(
+    id_inscripcion: int,
+    request: Request,
+    current_user: dict[str, Any] = Depends(get_current_user),
+):
+    ip = _get_client_ip(request)
+    _check_roles_or_audit(
+        user=current_user,
+        allowed_roles={"ESTUDIANTE", "DOCENTE", "ADMINISTRATIVO"},
+        accion="CONSULTAR_NOTA",
+        recurso=f"notas:{id_inscripcion}",
+        ip_origen=ip,
+    )
+    roles = set(current_user.get("roles", []))
+    user_id = current_user.get("id_usuario")
+
+    with get_db_connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT
+                    i.id_inscripcion,
+                    i.id_estudiante,
+                    i.id_grupo,
+                    g.id_docente,
+                    i.nota_final,
+                    i.estado,
+                    i.fecha_registro
+                FROM inscripciones i
+                JOIN grupos g ON g.id_grupo = i.id_grupo
+                WHERE i.id_inscripcion = %s
+                """,
+                (id_inscripcion,),
+            )
+            nota = cur.fetchone()
+
+    if not nota:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Registro de nota/inscripción no encontrado.",
+        )
+
+    es_admin = "ADMINISTRATIVO" in roles
+    es_docente_grupo = ("DOCENTE" in roles) and (nota["id_docente"] == user_id)
+    es_estudiante_dueno = ("ESTUDIANTE" in roles) and (nota["id_estudiante"] == user_id)
+
+    if not (es_admin or es_docente_grupo or es_estudiante_dueno):
+        _audit_log(
+            id_usuario=user_id,
+            accion="CONSULTAR_NOTA",
+            recurso_afectado=f"notas:{id_inscripcion}",
+            ip_origen=ip,
+            resultado="DENEGADO",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tienes permiso para consultar esta calificación.",
+        )
+
+    _audit_log(
+        id_usuario=user_id,
+        accion="CONSULTAR_NOTA",
+        recurso_afectado=f"notas:{id_inscripcion}",
+        ip_origen=ip,
+        resultado="EXITO",
+    )
+    return nota
+
+
+@app.post("/notas", status_code=status.HTTP_201_CREATED)
+def crear_nota(
+    payload: NotaCreate,
+    request: Request,
+    current_user: dict[str, Any] = Depends(get_current_user),
+):
+    ip = _get_client_ip(request)
+    _check_roles_or_audit(
+        user=current_user,
+        allowed_roles={"DOCENTE", "ADMINISTRATIVO"},
+        accion="CREAR_NOTA",
+        recurso="notas",
+        ip_origen=ip,
+    )
+    roles = set(current_user.get("roles", []))
+    user_id = current_user.get("id_usuario")
+    estado_final = _calcular_estado_nota(payload.nota_final, payload.estado)
+
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT id_grupo, id_docente, cupo_maximo FROM grupos WHERE id_grupo = %s",
+                    (payload.id_grupo,),
+                )
+                grupo = cur.fetchone()
+                if not grupo:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="El grupo indicado no existe.",
+                    )
+
+                if "ADMINISTRATIVO" not in roles and grupo["id_docente"] != user_id:
+                    _audit_log(
+                        id_usuario=user_id,
+                        accion="CREAR_NOTA",
+                        recurso="notas",
+                        ip_origen=ip,
+                        resultado="DENEGADO",
+                    )
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Solo puedes registrar calificaciones en grupos asignados a ti.",
+                    )
+
+                cur.execute(
+                    """
+                    SELECT COUNT(*) AS total
+                    FROM inscripciones
+                    WHERE id_grupo = %s AND UPPER(estado) <> 'CANCELADA'
+                    """,
+                    (payload.id_grupo,),
+                )
+                ocupados = cur.fetchone()["total"]
+                if ocupados >= grupo["cupo_maximo"]:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="El grupo ya alcanzó su cupo máximo.",
+                    )
+
+                cur.execute(
+                    """
+                    SELECT id_inscripcion
+                    FROM inscripciones
+                    WHERE id_estudiante = %s AND id_grupo = %s
+                    """,
+                    (payload.id_estudiante, payload.id_grupo),
+                )
+                if cur.fetchone():
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="El estudiante ya tiene registro en este grupo; usa PUT /notas/{id_inscripcion}.",
+                    )
+
+                cur.execute(
+                    """
+                    INSERT INTO inscripciones (
+                        id_estudiante,
+                        id_grupo,
+                        estado,
+                        nota_final,
+                        fecha_registro
+                    )
+                    VALUES (%s, %s, %s, %s, NOW())
+                    RETURNING
+                        id_inscripcion,
+                        id_estudiante,
+                        id_grupo,
+                        nota_final,
+                        estado,
+                        fecha_registro
+                    """,
+                    (
+                        payload.id_estudiante,
+                        payload.id_grupo,
+                        estado_final,
+                        payload.nota_final,
+                    ),
+                )
+                creada = cur.fetchone()
+            conn.commit()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _audit_log(
+            id_usuario=user_id,
+            accion="CREAR_NOTA",
+            recurso="notas",
+            ip_origen=ip,
+            resultado="ERROR",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No se pudo registrar la nota: {exc}",
+        ) from exc
+
+    _audit_log(
+        id_usuario=user_id,
+        accion="CREAR_NOTA",
+        recurso_afectado=f"notas:{creada['id_inscripcion']}",
+        ip_origen=ip,
+        resultado="EXITO",
+    )
+    return creada
+
+
+@app.put("/notas/{id_inscripcion}")
+def actualizar_nota(
+    id_inscripcion: int,
+    payload: NotaUpdate,
+    request: Request,
+    current_user: dict[str, Any] = Depends(get_current_user),
+):
+    ip = _get_client_ip(request)
+    _check_roles_or_audit(
+        user=current_user,
+        allowed_roles={"DOCENTE", "ADMINISTRATIVO"},
+        accion="ACTUALIZAR_NOTA",
+        recurso=f"notas:{id_inscripcion}",
+        ip_origen=ip,
+    )
+    if payload.nota_final is None and payload.estado is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Envía nota_final o estado para actualizar la calificación.",
+        )
+
+    roles = set(current_user.get("roles", []))
+    user_id = current_user.get("id_usuario")
+
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    """
+                    SELECT i.id_inscripcion, i.nota_final, i.estado, g.id_docente
+                    FROM inscripciones i
+                    JOIN grupos g ON g.id_grupo = i.id_grupo
+                    WHERE i.id_inscripcion = %s
+                    """,
+                    (id_inscripcion,),
+                )
+                existente = cur.fetchone()
+                if not existente:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Registro de nota/inscripción no encontrado.",
+                    )
+
+                if "ADMINISTRATIVO" not in roles and existente["id_docente"] != user_id:
+                    _audit_log(
+                        id_usuario=user_id,
+                        accion="ACTUALIZAR_NOTA",
+                        recurso_afectado=f"notas:{id_inscripcion}",
+                        ip_origen=ip,
+                        resultado="DENEGADO",
+                    )
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Solo puedes calificar estudiantes de tus propios grupos.",
+                    )
+
+                nueva_nota = (
+                    payload.nota_final
+                    if payload.nota_final is not None
+                    else existente["nota_final"]
+                )
+                nuevo_estado = _calcular_estado_nota(nueva_nota, payload.estado)
+
+                cur.execute(
+                    """
+                    UPDATE inscripciones
+                    SET nota_final = %s, estado = %s
+                    WHERE id_inscripcion = %s
+                    RETURNING
+                        id_inscripcion,
+                        id_estudiante,
+                        id_grupo,
+                        nota_final,
+                        estado,
+                        fecha_registro
+                    """,
+                    (nueva_nota, nuevo_estado, id_inscripcion),
+                )
+                actualizada = cur.fetchone()
+            conn.commit()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _audit_log(
+            id_usuario=user_id,
+            accion="ACTUALIZAR_NOTA",
+            recurso_afectado=f"notas:{id_inscripcion}",
+            ip_origen=ip,
+            resultado="ERROR",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No se pudo actualizar la nota: {exc}",
+        ) from exc
+
+    _audit_log(
+        id_usuario=user_id,
+        accion="ACTUALIZAR_NOTA",
+        recurso_afectado=f"notas:{id_inscripcion}",
+        ip_origen=ip,
+        resultado="EXITO",
+    )
+    return actualizada
+
+
+@app.delete("/notas/{id_inscripcion}")
+def eliminar_nota(
+    id_inscripcion: int,
+    request: Request,
+    current_user: dict[str, Any] = Depends(get_current_user),
+):
+    ip = _get_client_ip(request)
+    _check_roles_or_audit(
+        user=current_user,
+        allowed_roles={"ADMINISTRATIVO"},
+        accion="ELIMINAR_NOTA",
+        recurso=f"notas:{id_inscripcion}",
+        ip_origen=ip,
+    )
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    """
+                    UPDATE inscripciones
+                    SET nota_final = NULL, estado = 'INSCRITO'
+                    WHERE id_inscripcion = %s
+                    RETURNING id_inscripcion, id_estudiante, id_grupo, nota_final, estado
+                    """,
+                    (id_inscripcion,),
+                )
+                limpiada = cur.fetchone()
+            conn.commit()
+    except Exception as exc:
+        _audit_log(
+            id_usuario=current_user.get("id_usuario"),
+            accion="ELIMINAR_NOTA",
+            recurso_afectado=f"notas:{id_inscripcion}",
+            ip_origen=ip,
+            resultado="ERROR",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No se pudo limpiar la nota: {exc}",
+        ) from exc
+
+    if not limpiada:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Registro de nota/inscripción no encontrado.",
+        )
+
+    _audit_log(
+        id_usuario=current_user.get("id_usuario"),
+        accion="ELIMINAR_NOTA",
+        recurso_afectado=f"notas:{id_inscripcion}",
+        ip_origen=ip,
+        resultado="EXITO",
+    )
+    return {"mensaje": "Calificación restablecida correctamente.", "registro": limpiada}
+
+
+# --- CRUD FACTURAS ---
+
+@app.get("/facturas")
+def listar_facturas(
+    request: Request,
+    current_user: dict[str, Any] = Depends(get_current_user),
+):
+    ip = _get_client_ip(request)
+    _check_roles_or_audit(
+        user=current_user,
+        allowed_roles={"ESTUDIANTE", "ADMINISTRATIVO"},
+        accion="LISTAR_FACTURAS",
+        recurso="facturas",
+        ip_origen=ip,
+    )
+    roles = set(current_user.get("roles", []))
+    es_admin = "ADMINISTRATIVO" in roles
+
+    with get_db_connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            if es_admin:
+                cur.execute(
+                    """
+                    SELECT
+                        id_factura,
+                        id_estudiante,
+                        id_periodo,
+                        monto,
+                        estado,
+                        soporte_pago_ref,
+                        fecha_vencimiento,
+                        fecha_emision
+                    FROM facturas
+                    ORDER BY id_factura ASC
+                    """
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT
+                        id_factura,
+                        id_estudiante,
+                        id_periodo,
+                        monto,
+                        estado,
+                        soporte_pago_ref,
+                        fecha_vencimiento,
+                        fecha_emision
+                    FROM facturas
+                    WHERE id_estudiante = %s
+                    ORDER BY id_factura ASC
+                    """,
+                    (current_user.get("id_usuario"),),
+                )
+            facturas = cur.fetchall()
+
+    _audit_log(
+        id_usuario=current_user.get("id_usuario"),
+        accion="LISTAR_FACTURAS",
+        recurso_afectado="facturas",
+        ip_origen=ip,
+        resultado="EXITO",
+    )
+    return facturas
+
+
+@app.get("/facturas/{id_factura}")
+def obtener_factura(
+    id_factura: int,
+    request: Request,
+    current_user: dict[str, Any] = Depends(get_current_user),
+):
+    ip = _get_client_ip(request)
+    _check_roles_or_audit(
+        user=current_user,
+        allowed_roles={"ESTUDIANTE", "ADMINISTRATIVO"},
+        accion="CONSULTAR_FACTURA",
+        recurso=f"facturas:{id_factura}",
+        ip_origen=ip,
+    )
+    with get_db_connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT
+                    id_factura,
+                    id_estudiante,
+                    id_periodo,
+                    monto,
+                    estado,
+                    soporte_pago_ref,
+                    fecha_vencimiento,
+                    fecha_emision
+                FROM facturas
+                WHERE id_factura = %s
+                """,
+                (id_factura,),
+            )
+            factura = cur.fetchone()
+
+    if not factura:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Factura no encontrada.",
+        )
+
+    roles = set(current_user.get("roles", []))
+    if "ADMINISTRATIVO" not in roles and factura["id_estudiante"] != current_user.get("id_usuario"):
+        _audit_log(
+            id_usuario=current_user.get("id_usuario"),
+            accion="CONSULTAR_FACTURA",
+            recurso_afectado=f"facturas:{id_factura}",
+            ip_origen=ip,
+            resultado="DENEGADO",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No puedes consultar facturas de otro estudiante.",
+        )
+
+    _audit_log(
+        id_usuario=current_user.get("id_usuario"),
+        accion="CONSULTAR_FACTURA",
+        recurso_afectado=f"facturas:{id_factura}",
+        ip_origen=ip,
+        resultado="EXITO",
+    )
+    return factura
+
+
+@app.post("/facturas", status_code=status.HTTP_201_CREATED)
+def crear_factura(
+    payload: FacturaCreate,
+    request: Request,
+    current_user: dict[str, Any] = Depends(get_current_user),
+):
+    ip = _get_client_ip(request)
+    _check_roles_or_audit(
+        user=current_user,
+        allowed_roles={"ADMINISTRATIVO"},
+        accion="CREAR_FACTURA",
+        recurso="facturas",
+        ip_origen=ip,
+    )
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    """
+                    INSERT INTO facturas (
+                        id_estudiante,
+                        id_periodo,
+                        monto,
+                        estado,
+                        soporte_pago_ref,
+                        fecha_vencimiento,
+                        fecha_emision
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, NOW())
+                    RETURNING
+                        id_factura,
+                        id_estudiante,
+                        id_periodo,
+                        monto,
+                        estado,
+                        soporte_pago_ref,
+                        fecha_vencimiento,
+                        fecha_emision
+                    """,
+                    (
+                        payload.id_estudiante,
+                        payload.id_periodo,
+                        payload.monto,
+                        payload.estado.strip().upper(),
+                        payload.soporte_pago_ref.strip() if payload.soporte_pago_ref else None,
+                        payload.fecha_vencimiento,
+                    ),
+                )
+                creada = cur.fetchone()
+            conn.commit()
+    except Exception as exc:
+        _audit_log(
+            id_usuario=current_user.get("id_usuario"),
+            accion="CREAR_FACTURA",
+            recurso_afectado="facturas",
+            ip_origen=ip,
+            resultado="ERROR",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No se pudo crear la factura: {exc}",
+        ) from exc
+
+    _audit_log(
+        id_usuario=current_user.get("id_usuario"),
+        accion="CREAR_FACTURA",
+        recurso_afectado=f"facturas:{creada['id_factura']}",
+        ip_origen=ip,
+        resultado="EXITO",
+    )
+    return creada
+
+
+@app.put("/facturas/{id_factura}")
+def actualizar_factura(
+    id_factura: int,
+    payload: FacturaUpdate,
+    request: Request,
+    current_user: dict[str, Any] = Depends(get_current_user),
+):
+    ip = _get_client_ip(request)
+    _check_roles_or_audit(
+        user=current_user,
+        allowed_roles={"ESTUDIANTE", "ADMINISTRATIVO"},
+        accion="ACTUALIZAR_FACTURA",
+        recurso=f"facturas:{id_factura}",
+        ip_origen=ip,
+    )
+
+    roles = set(current_user.get("roles", []))
+    es_admin = "ADMINISTRATIVO" in roles
+
+    with get_db_connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id_factura, id_estudiante, estado
+                FROM facturas
+                WHERE id_factura = %s
+                """,
+                (id_factura,),
+            )
+            existente = cur.fetchone()
+
+    if not existente:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Factura no encontrada.",
+        )
+
+    if not es_admin:
+        if existente["id_estudiante"] != current_user.get("id_usuario"):
+            _audit_log(
+                id_usuario=current_user.get("id_usuario"),
+                accion="ACTUALIZAR_FACTURA",
+                recurso_afectado=f"facturas:{id_factura}",
+                ip_origen=ip,
+                resultado="DENEGADO",
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No puedes modificar facturas de otro estudiante.",
+            )
+        if payload.monto is not None or payload.fecha_vencimiento is not None:
+            _audit_log(
+                id_usuario=current_user.get("id_usuario"),
+                accion="ACTUALIZAR_FACTURA",
+                recurso_afectado=f"facturas:{id_factura}",
+                ip_origen=ip,
+                resultado="DENEGADO",
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Un estudiante solo puede registrar soporte de pago o actualizar su estado de soporte.",
+            )
+        if payload.soporte_pago_ref is None and payload.estado is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Envía soporte_pago_ref para actualizar tu factura.",
+            )
+
+    campos = []
+    valores = []
+    if payload.monto is not None and es_admin:
+        campos.append("monto = %s")
+        valores.append(payload.monto)
+    if payload.fecha_vencimiento is not None and es_admin:
+        campos.append("fecha_vencimiento = %s")
+        valores.append(payload.fecha_vencimiento)
+    if payload.soporte_pago_ref is not None:
+        campos.append("soporte_pago_ref = %s")
+        valores.append(payload.soporte_pago_ref.strip())
+        if payload.estado is None and not es_admin:
+            campos.append("estado = %s")
+            valores.append("PENDIENTE_VERIFICACION")
+    if payload.estado is not None:
+        campos.append("estado = %s")
+        valores.append(payload.estado.strip().upper())
+
+    if not campos:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Envía al menos un campo para actualizar.",
+        )
+
+    valores.append(id_factura)
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    f"""
+                    UPDATE facturas
+                    SET {", ".join(campos)}
+                    WHERE id_factura = %s
+                    RETURNING
+                        id_factura,
+                        id_estudiante,
+                        id_periodo,
+                        monto,
+                        estado,
+                        soporte_pago_ref,
+                        fecha_vencimiento,
+                        fecha_emision
+                    """,
+                    valores,
+                )
+                actualizada = cur.fetchone()
+            conn.commit()
+    except Exception as exc:
+        _audit_log(
+            id_usuario=current_user.get("id_usuario"),
+            accion="ACTUALIZAR_FACTURA",
+            recurso_afectado=f"facturas:{id_factura}",
+            ip_origen=ip,
+            resultado="ERROR",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No se pudo actualizar la factura: {exc}",
+        ) from exc
+
+    _audit_log(
+        id_usuario=current_user.get("id_usuario"),
+        accion="ACTUALIZAR_FACTURA",
+        recurso_afectado=f"facturas:{id_factura}",
+        ip_origen=ip,
+        resultado="EXITO",
+    )
+    return actualizada
+
+
+@app.delete("/facturas/{id_factura}")
+def eliminar_factura(
+    id_factura: int,
+    request: Request,
+    current_user: dict[str, Any] = Depends(get_current_user),
+):
+    ip = _get_client_ip(request)
+    _check_roles_or_audit(
+        user=current_user,
+        allowed_roles={"ADMINISTRATIVO"},
+        accion="ELIMINAR_FACTURA",
+        recurso=f"facturas:{id_factura}",
+        ip_origen=ip,
+    )
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    """
+                    DELETE FROM facturas
+                    WHERE id_factura = %s
+                    RETURNING id_factura
+                    """,
+                    (id_factura,),
+                )
+                eliminada = cur.fetchone()
+            conn.commit()
+    except Exception as exc:
+        _audit_log(
+            id_usuario=current_user.get("id_usuario"),
+            accion="ELIMINAR_FACTURA",
+            recurso_afectado=f"facturas:{id_factura}",
+            ip_origen=ip,
+            resultado="ERROR",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No se pudo eliminar la factura: {exc}",
+        ) from exc
+
+    if not eliminada:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Factura no encontrada.",
+        )
+
+    _audit_log(
+        id_usuario=current_user.get("id_usuario"),
+        accion="ELIMINAR_FACTURA",
+        recurso_afectado=f"facturas:{id_factura}",
+        ip_origen=ip,
+        resultado="EXITO",
+    )
+    return {"mensaje": "Factura eliminada correctamente.", "id_factura": id_factura}
