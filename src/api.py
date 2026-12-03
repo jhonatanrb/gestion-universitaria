@@ -2,6 +2,7 @@
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.middleware.cors import CORSMiddleware
 from psycopg.rows import dict_row
 from pydantic import BaseModel, EmailStr, Field
 
@@ -14,6 +15,14 @@ app = FastAPI(
     title="API Gestión Universitaria",
     version="0.6.0",
     description="Backend con PostgreSQL, JWT, RBAC y auditoría.",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
