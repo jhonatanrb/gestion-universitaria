@@ -17,6 +17,16 @@ function getRoles() {
   return new Set(state.usuario?.roles || []);
 }
 
+function activarTab(tabName) {
+  const targetTab = document.querySelector(`.tab[data-tab="${tabName}"]:not(.hidden)`) || document.querySelector(".tab:not(.hidden)");
+  if (!targetTab) return;
+  const realName = targetTab.dataset.tab;
+  document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+  targetTab.classList.add("active");
+  el(`tab-${realName}`).classList.add("active");
+}
+
 function applyRoleVisibility() {
   const roles = getRoles();
   const isAdmin = roles.has("ADMINISTRATIVO");
@@ -31,6 +41,11 @@ function applyRoleVisibility() {
 
   if (state.usuario?.id_usuario && roles.has("ESTUDIANTE") && !isAdmin) {
     if (el("insEstudianteId")) el("insEstudianteId").value = state.usuario.id_usuario;
+  }
+
+  const activePanel = document.querySelector(".tab-panel.active");
+  if (activePanel && activePanel.classList.contains("hidden")) {
+    activarTab("materias");
   }
 }
 
@@ -126,7 +141,7 @@ async function cargarFacturas() {
   const rows = await apiFetch("/facturas");
   el("facturasBody").innerHTML = rows.map((f) => `
     <tr>
-      <td>${f.id_factura}</td>
+      <td><strong>#${f.id_factura}</strong></td>
       <td>${f.id_estudiante}</td>
       <td>${f.id_periodo}</td>
       <td>${f.monto}</td>
@@ -134,19 +149,39 @@ async function cargarFacturas() {
       <td>${f.soporte_pago_ref || "-"}</td>
       <td>${f.fecha_vencimiento}</td>
     </tr>
-  `).join("") || `<tr><td colspan="7">Sin registros</td></tr>`;
+  `).join("") || `<tr><td colspan="7">Sin facturas registradas para este usuario</td></tr>`;
+}
+
+async function cargarUsuarios() {
+  if (!getRoles().has("ADMINISTRATIVO")) return;
+  const data = await apiFetch("/usuarios");
+  const rows = data.usuarios || [];
+  el("usuariosBody").innerHTML = rows.map((u) => `
+    <tr>
+      <td><strong>#${u.id_usuario}</strong></td>
+      <td>${u.codigo_institucional}</td>
+      <td>${u.nombre_completo}</td>
+      <td>${u.correo}</td>
+      <td>${(u.roles || []).join(", ") || "-"}</td>
+      <td>${u.activo ? "Sí" : "No"}</td>
+    </tr>
+  `).join("") || `<tr><td colspan="6">Sin usuarios</td></tr>`;
 }
 
 async function cargarTodo() {
   setFeedback("globalFeedback", "Cargando datos...");
   try {
-    await Promise.all([
+    const tasks = [
       cargarMaterias(),
       cargarGrupos(),
       cargarInscripciones(),
       cargarNotas(),
       cargarFacturas(),
-    ]);
+    ];
+    if (getRoles().has("ADMINISTRATIVO")) {
+      tasks.push(cargarUsuarios());
+    }
+    await Promise.all(tasks);
     setFeedback("globalFeedback", "Datos sincronizados con el backend.");
   } catch (err) {
     setFeedback("globalFeedback", err.message, true);
@@ -208,12 +243,7 @@ el("logoutBtn").addEventListener("click", () => {
 });
 
 document.querySelectorAll(".tab").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
-    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-    btn.classList.add("active");
-    el(`tab-${btn.dataset.tab}`).classList.add("active");
-  });
+  btn.addEventListener("click", () => activarTab(btn.dataset.tab));
 });
 
 el("materiaForm").addEventListener("submit", async (e) => {
@@ -299,7 +329,7 @@ el("notaForm").addEventListener("submit", async (e) => {
 el("facturaCreateForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
-    await apiFetch("/facturas", {
+    const creada = await apiFetch("/facturas", {
       method: "POST",
       body: JSON.stringify({
         id_estudiante: Number(el("facEstudianteId").value),
@@ -313,7 +343,7 @@ el("facturaCreateForm").addEventListener("submit", async (e) => {
     e.target.reset();
     el("facEstado").value = "PENDIENTE";
     await cargarFacturas();
-    setFeedback("globalFeedback", "Factura emitida.");
+    setFeedback("globalFeedback", `Factura #${creada.id_factura} emitida.`);
   } catch (err) {
     setFeedback("globalFeedback", err.message, true);
   }
@@ -337,10 +367,82 @@ el("facturaSoporteForm").addEventListener("submit", async (e) => {
   }
 });
 
+el("usuarioCreateForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const rolesSeleccionados = Array.from(
+    document.querySelectorAll('#usrRolesChecks input[type="checkbox"]:checked')
+  ).map((chk) => chk.value);
+
+  if (!rolesSeleccionados.length) {
+    setFeedback("globalFeedback", "Selecciona al menos un rol para el nuevo usuario.", true);
+    return;
+  }
+
+  try {
+    const creado = await apiFetch("/usuarios", {
+      method: "POST",
+      body: JSON.stringify({
+        codigo_institucional: el("usrCodigo").value.trim(),
+        correo: el("usrCorreo").value.trim(),
+        nombre_completo: el("usrNombre").value.trim(),
+        password: el("usrPassword").value,
+        telefono: el("usrTelefono").value.trim() || null,
+        direccion: el("usrDireccion").value.trim() || null,
+        contacto_emergencia: el("usrEmergencia").value.trim() || null,
+        roles: rolesSeleccionados,
+      }),
+    });
+    e.target.reset();
+    await cargarUsuarios();
+    setFeedback("globalFeedback", `Usuario #${creado.id_usuario} (${creado.correo}) creado.`);
+  } catch (err) {
+    setFeedback("globalFeedback", err.message, true);
+  }
+});
+
+el("usuarioPasswordForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const idUsr = Number(el("pwdUsuarioId").value);
+  try {
+    await apiFetch(`/usuarios/${idUsr}/password`, {
+      method: "PUT",
+      body: JSON.stringify({
+        password: el("pwdNueva").value,
+      }),
+    });
+    e.target.reset();
+    setFeedback("globalFeedback", `Contraseña actualizada para usuario #${idUsr}.`);
+  } catch (err) {
+    setFeedback("globalFeedback", err.message, true);
+  }
+});
+
+el("usuarioRolesForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const idUsr = Number(el("rolUsuarioId").value);
+  const rolesLista = el("rolListaInput")
+    .value.split(",")
+    .map((r) => r.trim().toUpperCase())
+    .filter(Boolean);
+
+  try {
+    const res = await apiFetch(`/usuarios/${idUsr}/roles`, {
+      method: "PUT",
+      body: JSON.stringify({ roles: rolesLista }),
+    });
+    e.target.reset();
+    await cargarUsuarios();
+    setFeedback("globalFeedback", `Roles de usuario #${idUsr} actualizados: ${(res.roles || []).join(", ")}.`);
+  } catch (err) {
+    setFeedback("globalFeedback", err.message, true);
+  }
+});
+
 el("refreshMateriasBtn").addEventListener("click", cargarMaterias);
 el("refreshGruposBtn").addEventListener("click", cargarGrupos);
 el("refreshInscripcionesBtn").addEventListener("click", cargarInscripciones);
 el("refreshNotasBtn").addEventListener("click", cargarNotas);
 el("refreshFacturasBtn").addEventListener("click", cargarFacturas);
+el("refreshUsuariosBtn").addEventListener("click", cargarUsuarios);
 
 renderSession();

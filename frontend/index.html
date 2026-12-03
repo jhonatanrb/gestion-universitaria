@@ -24,7 +24,7 @@
       <form id="loginForm" class="stack">
         <label>
           Correo institucional
-          <input type="email" id="correoInput" required placeholder="usuario@universidad.edu" />
+          <input type="email" id="correoInput" required placeholder="usuario@universidad.edu.co" />
         </label>
         <label>
           Contraseña
@@ -46,6 +46,7 @@
         <button class="tab" data-tab="inscripciones" type="button">Inscripciones</button>
         <button class="tab" data-tab="notas" type="button">Notas</button>
         <button class="tab" data-tab="facturas" type="button">Facturas</button>
+        <button class="tab admin-only" data-tab="usuarios" type="button">Usuarios</button>
       </nav>
 
       <p id="globalFeedback" class="feedback"></p>
@@ -53,7 +54,7 @@
       <!-- MATERIAS -->
       <section id="tab-materias" class="tab-panel active">
         <div class="grid-2">
-          <div id="formMateriaBox" class="card admin-only">
+          <div class="card admin-only">
             <h3>Nueva materia</h3>
             <form id="materiaForm" class="stack">
               <input type="text" id="matCodigo" placeholder="Código (ej. SIS301)" required />
@@ -190,6 +191,7 @@
               <h3>Facturas</h3>
               <button id="refreshFacturasBtn" class="btn btn-small" type="button">Actualizar</button>
             </div>
+            <p class="helper-text">Usa el <strong>ID Factura</strong> que aparece en la tabla para registrar un soporte de pago existente.</p>
             <form id="facturaSoporteForm" class="inline-form">
               <input type="number" id="soporteFacturaId" min="1" placeholder="ID Factura" required />
               <input type="text" id="soporteRefInput" placeholder="Referencia / soporte de pago" required />
@@ -198,9 +200,71 @@
             <div class="table-wrap">
               <table>
                 <thead>
-                  <tr><th>ID</th><th>Estudiante</th><th>Periodo</th><th>Monto</th><th>Estado</th><th>Soporte</th><th>Vence</th></tr>
+                  <tr><th>ID Factura</th><th>Estudiante</th><th>Periodo</th><th>Monto</th><th>Estado</th><th>Soporte</th><th>Vence</th></tr>
                 </thead>
                 <tbody id="facturasBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- USUARIOS (SOLO ADMINISTRATIVO) -->
+      <section id="tab-usuarios" class="tab-panel admin-only">
+        <div class="grid-2">
+          <div class="stack">
+            <div class="card">
+              <h3>Crear usuario</h3>
+              <form id="usuarioCreateForm" class="stack">
+                <input type="text" id="usrCodigo" placeholder="Código institucional (ej. EST-2026-01)" required />
+                <input type="email" id="usrCorreo" placeholder="correo@universidad.edu.co" required />
+                <input type="text" id="usrNombre" placeholder="Nombre completo" required />
+                <input type="password" id="usrPassword" minlength="8" placeholder="Contraseña (mín. 8 caracteres)" required />
+                <input type="text" id="usrTelefono" placeholder="Teléfono (opcional)" />
+                <input type="text" id="usrDireccion" placeholder="Dirección (opcional)" />
+                <input type="text" id="usrEmergencia" placeholder="Contacto emergencia (opcional)" />
+                <div class="roles-box">
+                  <span class="roles-label">Roles iniciales:</span>
+                  <div id="usrRolesChecks" class="checks-row">
+                    <label class="check-item"><input type="checkbox" value="ESTUDIANTE" checked /> ESTUDIANTE</label>
+                    <label class="check-item"><input type="checkbox" value="DOCENTE" /> DOCENTE</label>
+                    <label class="check-item"><input type="checkbox" value="ADMINISTRATIVO" /> ADMINISTRATIVO</label>
+                  </div>
+                </div>
+                <button type="submit" class="btn btn-primary">Crear usuario</button>
+              </form>
+            </div>
+
+            <div class="card">
+              <h3>Asignar / cambiar contraseña</h3>
+              <form id="usuarioPasswordForm" class="stack">
+                <input type="number" id="pwdUsuarioId" min="1" placeholder="ID Usuario" required />
+                <input type="password" id="pwdNueva" minlength="8" placeholder="Nueva contraseña (mín. 8 caracteres)" required />
+                <button type="submit" class="btn btn-primary">Actualizar contraseña</button>
+              </form>
+            </div>
+
+            <div class="card">
+              <h3>Asignar / actualizar roles</h3>
+              <form id="usuarioRolesForm" class="stack">
+                <input type="number" id="rolUsuarioId" min="1" placeholder="ID Usuario" required />
+                <input type="text" id="rolListaInput" placeholder="Roles separados por coma (ej. ESTUDIANTE, DOCENTE)" required />
+                <button type="submit" class="btn btn-primary">Actualizar roles</button>
+              </form>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>Usuarios registrados</h3>
+              <button id="refreshUsuariosBtn" class="btn btn-small" type="button">Actualizar</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>ID</th><th>Código</th><th>Nombre</th><th>Correo</th><th>Roles</th><th>Activo</th></tr>
+                </thead>
+                <tbody id="usuariosBody"></tbody>
               </table>
             </div>
           </div>

@@ -10,6 +10,7 @@ from src.auth import AuthenticationError, authenticate_user
 from src.db import get_db_connection
 from src.jwt_utils import create_access_token, get_current_user
 from src.rbac import PermissionDeniedError
+from src.security import hash_password
 
 app = FastAPI(
     title="API Gestión Universitaria",
@@ -103,6 +104,27 @@ class FacturaUpdate(BaseModel):
     soporte_pago_ref: str | None = Field(default=None, max_length=150)
     fecha_vencimiento: date | None = None
 
+
+
+
+class UsuarioCreate(BaseModel):
+    codigo_institucional: str = Field(..., min_length=2, max_length=50)
+    correo: EmailStr
+    nombre_completo: str = Field(..., min_length=2, max_length=150)
+    password: str = Field(..., min_length=8, max_length=128)
+    roles: list[str] = Field(..., min_length=1)
+    telefono: str | None = Field(default=None, max_length=40)
+    direccion: str | None = Field(default=None, max_length=200)
+    contacto_emergencia: str | None = Field(default=None, max_length=150)
+    activo: bool = True
+
+
+class UsuarioPasswordUpdate(BaseModel):
+    password: str = Field(..., min_length=8, max_length=128)
+
+
+class UsuarioRolesUpdate(BaseModel):
+    roles: list[str] = Field(..., min_length=1)
 
 def _get_client_ip(request: Request) -> str:
     return request.client.host if request.client else "127.0.0.1"
@@ -2008,3 +2030,354 @@ def eliminar_factura(
         resultado="EXITO",
     )
     return {"mensaje": "Factura eliminada correctamente.", "id_factura": id_factura}
+
+
+# --- GESTION DE USUARIOS, CONTRASENAS Y ROLES ---
+
+def _obtener_roles_usuario(cur, id_usuario: int) -> list[str]:
+    cur.execute(
+        """
+        SELECT r.nombre_rol
+        FROM usuario_roles ur
+        JOIN roles r ON r.id_rol = ur.id_rol
+        WHERE ur.id_usuario = %s
+        ORDER BY r.nombre_rol ASC
+        """,
+        (id_usuario,),
+    )
+    return [row["nombre_rol"] for row in cur.fetchall()]
+
+
+def _resolver_roles_ids(cur, roles_solicitados: list[str]) -> list[int]:
+    limpios = sorted({r.strip().upper() for r in roles_solicitados if r and r.strip()})
+    if not limpios:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Debes indicar al menos un rol v?lido.",
+        )
+    cur.execute(
+        """
+        SELECT id_rol, UPPER(nombre_rol) AS nombre_rol
+        FROM roles
+        WHERE UPPER(nombre_rol) = ANY(%s)
+        """,
+        (limpios,),
+    )
+    encontrados = cur.fetchall()
+    mapa = {row["nombre_rol"]: row["id_rol"] for row in encontrados}
+    faltantes = [r for r in limpios if r not in mapa]
+    if faltantes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Roles no encontrados en BD: {faltantes}.",
+        )
+    return [mapa[r] for r in limpios]
+
+
+@app.get("/usuarios")
+def listar_usuarios(
+    request: Request,
+    current_user: dict[str, Any] = Depends(get_current_user),
+):
+    ip = _get_client_ip(request)
+    _check_roles_or_audit(
+        user=current_user,
+        allowed_roles={"ADMINISTRATIVO"},
+        accion="LISTAR_USUARIOS",
+        recurso="usuarios",
+        ip_origen=ip,
+    )
+    with get_db_connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT
+                    id_usuario,
+                    codigo_institucional,
+                    correo,
+                    nombre_completo,
+                    telefono,
+                    direccion,
+                    contacto_emergencia,
+                    activo,
+                    fecha_creacion
+                FROM usuarios
+                ORDER BY id_usuario ASC
+                """
+            )
+            usuarios = cur.fetchall()
+            for u in usuarios:
+                u["roles"] = _obtener_roles_usuario(cur, u["id_usuario"])
+
+            cur.execute("SELECT id_rol, nombre_rol FROM roles ORDER BY nombre_rol ASC")
+            roles_catalogo = cur.fetchall()
+
+    _audit_log(
+        id_usuario=current_user.get("id_usuario"),
+        accion="LISTAR_USUARIOS",
+        recurso_afectado="usuarios",
+        ip_origen=ip,
+        resultado="EXITO",
+    )
+    return {"usuarios": usuarios, "roles_disponibles": roles_catalogo}
+
+
+@app.post("/usuarios", status_code=status.HTTP_201_CREATED)
+def crear_usuario(
+    payload: UsuarioCreate,
+    request: Request,
+    current_user: dict[str, Any] = Depends(get_current_user),
+):
+    ip = _get_client_ip(request)
+    _check_roles_or_audit(
+        user=current_user,
+        allowed_roles={"ADMINISTRATIVO"},
+        accion="CREAR_USUARIO",
+        recurso="usuarios",
+        ip_origen=ip,
+    )
+    try:
+        pwd_hash = hash_password(payload.password)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    correo_limpio = payload.correo.strip().lower()
+    codigo_limpio = payload.codigo_institucional.strip()
+
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT id_usuario FROM usuarios WHERE LOWER(correo) = %s",
+                    (correo_limpio,),
+                )
+                if cur.fetchone():
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Ya existe un usuario con ese correo.",
+                    )
+
+                cur.execute(
+                    "SELECT id_usuario FROM usuarios WHERE codigo_institucional = %s",
+                    (codigo_limpio,),
+                )
+                if cur.fetchone():
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Ya existe un usuario con ese c?digo institucional.",
+                    )
+
+                role_ids = _resolver_roles_ids(cur, payload.roles)
+
+                cur.execute(
+                    """
+                    INSERT INTO usuarios (
+                        codigo_institucional,
+                        correo,
+                        password_hash,
+                        nombre_completo,
+                        telefono,
+                        direccion,
+                        contacto_emergencia,
+                        activo,
+                        fecha_creacion,
+                        fecha_actualizacion
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
+                    RETURNING
+                        id_usuario,
+                        codigo_institucional,
+                        correo,
+                        nombre_completo,
+                        telefono,
+                        direccion,
+                        contacto_emergencia,
+                        activo,
+                        fecha_creacion
+                    """,
+                    (
+                        codigo_limpio,
+                        correo_limpio,
+                        pwd_hash,
+                        payload.nombre_completo.strip(),
+                        payload.telefono.strip() if payload.telefono else None,
+                        payload.direccion.strip() if payload.direccion else None,
+                        payload.contacto_emergencia.strip() if payload.contacto_emergencia else None,
+                        payload.activo,
+                    ),
+                )
+                creado = cur.fetchone()
+
+                for rid in role_ids:
+                    cur.execute(
+                        """
+                        INSERT INTO usuario_roles (id_usuario, id_rol)
+                        VALUES (%s, %s)
+                        ON CONFLICT DO NOTHING
+                        """,
+                        (creado["id_usuario"], rid),
+                    )
+
+                creado["roles"] = _obtener_roles_usuario(cur, creado["id_usuario"])
+            conn.commit()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _audit_log(
+            id_usuario=current_user.get("id_usuario"),
+            accion="CREAR_USUARIO",
+            recurso_afectado="usuarios",
+            ip_origen=ip,
+            resultado="ERROR",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No se pudo crear el usuario: {exc}",
+        ) from exc
+
+    _audit_log(
+        id_usuario=current_user.get("id_usuario"),
+        accion="CREAR_USUARIO",
+        recurso_afectado=f"usuarios:{creado['id_usuario']}",
+        ip_origen=ip,
+        resultado="EXITO",
+    )
+    return creado
+
+
+@app.put("/usuarios/{id_usuario}/password")
+def actualizar_password_usuario(
+    id_usuario: int,
+    payload: UsuarioPasswordUpdate,
+    request: Request,
+    current_user: dict[str, Any] = Depends(get_current_user),
+):
+    ip = _get_client_ip(request)
+    _check_roles_or_audit(
+        user=current_user,
+        allowed_roles={"ADMINISTRATIVO"},
+        accion="ACTUALIZAR_PASSWORD_USUARIO",
+        recurso=f"usuarios:{id_usuario}",
+        ip_origen=ip,
+    )
+    try:
+        pwd_hash = hash_password(payload.password)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    """
+                    UPDATE usuarios
+                    SET password_hash = %s, fecha_actualizacion = NOW()
+                    WHERE id_usuario = %s
+                    RETURNING id_usuario, correo, nombre_completo, activo
+                    """,
+                    (pwd_hash, id_usuario),
+                )
+                actualizado = cur.fetchone()
+            conn.commit()
+    except Exception as exc:
+        _audit_log(
+            id_usuario=current_user.get("id_usuario"),
+            accion="ACTUALIZAR_PASSWORD_USUARIO",
+            recurso_afectado=f"usuarios:{id_usuario}",
+            ip_origen=ip,
+            resultado="ERROR",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No se pudo actualizar la contrase?a: {exc}",
+        ) from exc
+
+    if not actualizado:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Usuario no encontrado.",
+        )
+
+    _audit_log(
+        id_usuario=current_user.get("id_usuario"),
+        accion="ACTUALIZAR_PASSWORD_USUARIO",
+        recurso_afectado=f"usuarios:{id_usuario}",
+        ip_origen=ip,
+        resultado="EXITO",
+    )
+    return {"mensaje": "Contrase?a actualizada correctamente.", "usuario": actualizado}
+
+
+@app.put("/usuarios/{id_usuario}/roles")
+def actualizar_roles_usuario(
+    id_usuario: int,
+    payload: UsuarioRolesUpdate,
+    request: Request,
+    current_user: dict[str, Any] = Depends(get_current_user),
+):
+    ip = _get_client_ip(request)
+    _check_roles_or_audit(
+        user=current_user,
+        allowed_roles={"ADMINISTRATIVO"},
+        accion="ACTUALIZAR_ROLES_USUARIO",
+        recurso=f"usuarios:{id_usuario}",
+        ip_origen=ip,
+    )
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT id_usuario, correo, nombre_completo FROM usuarios WHERE id_usuario = %s",
+                    (id_usuario,),
+                )
+                usuario = cur.fetchone()
+                if not usuario:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Usuario no encontrado.",
+                    )
+
+                role_ids = _resolver_roles_ids(cur, payload.roles)
+
+                cur.execute("DELETE FROM usuario_roles WHERE id_usuario = %s", (id_usuario,))
+                for rid in role_ids:
+                    cur.execute(
+                        "INSERT INTO usuario_roles (id_usuario, id_rol) VALUES (%s, %s)",
+                        (id_usuario, rid),
+                    )
+                roles_finales = _obtener_roles_usuario(cur, id_usuario)
+            conn.commit()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _audit_log(
+            id_usuario=current_user.get("id_usuario"),
+            accion="ACTUALIZAR_ROLES_USUARIO",
+            recurso_afectado=f"usuarios:{id_usuario}",
+            ip_origen=ip,
+            resultado="ERROR",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No se pudieron actualizar los roles: {exc}",
+        ) from exc
+
+    _audit_log(
+        id_usuario=current_user.get("id_usuario"),
+        accion="ACTUALIZAR_ROLES_USUARIO",
+        recurso_afectado=f"usuarios:{id_usuario}",
+        ip_origen=ip,
+        resultado="EXITO",
+    )
+    return {
+        "mensaje": "Roles actualizados correctamente.",
+        "id_usuario": id_usuario,
+        "correo": usuario["correo"],
+        "roles": roles_finales,
+    }

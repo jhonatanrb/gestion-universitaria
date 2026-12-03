@@ -1,0 +1,22 @@
+﻿ADMINISTRATIVOS (Rol: ADMINISTRATIVO)
+1. admin1@universidad.edu.co | Contraseña: AdminPass2026! | Nombre: Laura Sofia Gomez | Código: ADM-2026-01
+2. admin2@universidad.edu.co | Contraseña: AdminPass2026! | Nombre: Carlos Andres Perez | Código: ADM-2026-02
+
+DOCENTES (Rol: DOCENTE)
+1. docente1@universidad.edu.co | Contraseña: DocentePass2026! | Nombre: Rafael Vazquez | Código: DOC-2026-01
+2. docente2@universidad.edu.co | Contraseña: DocentePass2026! | Nombre: Valentina Maria Rios | Código: DOC-2026-02
+3. docente3@universidad.edu.co | Contraseña: DocentePass2026! | Nombre: Juan Pablo Castillo | Código: DOC-2026-03
+4. docente4@universidad.edu.co | Contraseña: DocentePass2026! | Nombre: Diana Marcela Lopez | Código: DOC-2026-04
+5. docente5@universidad.edu.co | Contraseña: DocentePass2026! | Nombre: Andres Felipe Herrera | Código: DOC-2026-05
+6. docente6@universidad.edu.co | Contraseña: DocentePass2026! | Nombre: Camila Andrea Vargas | Código: DOC-2026-06
+7. docente7@universidad.edu.co | Contraseña: DocentePass2026! | Nombre: Sebastian David Mendoza | Código: DOC-2026-07
+
+ESTUDIANTES (Rol: ESTUDIANTE)
+1. estudiante1@universidad.edu.co | Contraseña: EstudiantePass2026! | Nombre: Jhonatan Rodriguez Bastidas | Código: EST-2026-01
+2. estudiante2@universidad.edu.co | Contraseña: EstudiantePass2026! | Nombre: Daniel Jose Morales | Código: EST-2026-02
+3. estudiante3@universidad.edu.co | Contraseña: EstudiantePass2026! | Nombre: Valeria Isabel Rojas | Código: EST-2026-03
+4. estudiante4@universidad.edu.co | Contraseña: EstudiantePass2026! | Nombre: Samuel Esteban Navarro | Código: EST-2026-04
+5. estudiante5@universidad.edu.co | Contraseña: EstudiantePass2026! | Nombre: Isabella Lucia Ruiz | Código: EST-2026-05
+6. estudiante6@universidad.edu.co | Contraseña: EstudiantePass2026! | Nombre: Tomas Enrique Silva | Código: EST-2026-06
+7. estudiante7@universidad.edu.co | Contraseña: EstudiantePass2026! | Nombre: Mariana Josefa Diaz | Código: EST-2026-07
+8. estudiante8@universidad.edu.co | Contraseña: EstudiantePass2026! | Nombre: Nicolas Santiago Torres | Código: EST-2026-08
