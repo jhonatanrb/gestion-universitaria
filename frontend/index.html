@@ -1,277 +1,422 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Gestión Universitaria — Frontend Web</title>
+  <title>Gestión de Campus</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div>
-      <h1>Gestión Universitaria</h1>
-      <p class="subtitle">Panel Web conectado a FastAPI + PostgreSQL + JWT</p>
-    </div>
-    <div id="sessionBar" class="session-bar hidden">
-      <span id="userBadge" class="badge"></span>
-      <button id="logoutBtn" class="btn btn-secondary" type="button">Cerrar sesión</button>
-    </div>
-  </header>
+  <main id="loginSection" class="auth-stage">
+    <div class="auth-box">
+      <div class="auth-aside">
+        <span class="auth-tag">Portal Institucional</span>
+        <h1>Gestión de Campus</h1>
+        <p>Coordina materias, asignación docente, inscripciones, calificaciones, facturas y cuentas de usuario desde un solo espacio.</p>
+        <ul class="auth-highlights">
+          <li>Control de acceso por rol</li>
+          <li>Gestión académica y financiera</li>
+          <li>Administración de usuarios y claves</li>
+        </ul>
+      </div>
 
-  <main class="container">
-    <section id="loginSection" class="card login-card">
-      <h2>Iniciar sesión</h2>
-      <form id="loginForm" class="stack">
-        <label>
-          Correo institucional
-          <input type="email" id="correoInput" required placeholder="usuario@universidad.edu.co" />
-        </label>
-        <label>
-          Contraseña
-          <input type="password" id="passwordInput" required placeholder="••••••••" />
-        </label>
-        <label>
-          URL de la API
-          <input type="url" id="apiUrlInput" value="http://127.0.0.1:8000" required />
-        </label>
-        <button type="submit" class="btn btn-primary">Entrar</button>
-      </form>
-      <p id="loginFeedback" class="feedback"></p>
-    </section>
+      <div class="auth-form-panel">
+        <h2>Iniciar sesión</h2>
+        <p class="auth-caption">Usa tu correo institucional y contraseña.</p>
 
-    <section id="appSection" class="hidden">
-      <nav class="tabs" id="tabsNav">
-        <button class="tab active" data-tab="materias" type="button">Materias</button>
-        <button class="tab" data-tab="grupos" type="button">Grupos</button>
-        <button class="tab" data-tab="inscripciones" type="button">Inscripciones</button>
-        <button class="tab" data-tab="notas" type="button">Notas</button>
-        <button class="tab" data-tab="facturas" type="button">Facturas</button>
-        <button class="tab admin-only" data-tab="usuarios" type="button">Usuarios</button>
+        <form id="loginForm" class="stack">
+          <label>
+            Correo institucional
+            <input type="email" id="correoInput" required placeholder="usuario@universidad.edu.co" autocomplete="username" />
+          </label>
+          <label>
+            Contraseña
+            <input type="password" id="passwordInput" required placeholder="????????" autocomplete="current-password" />
+          </label>
+          <button type="submit" id="loginSubmitBtn" class="btn btn-accent btn-block">Entrar al campus</button>
+        </form>
+        <p id="loginFeedback" class="feedback"></p>
+      </div>
+    </div>
+  </main>
+
+  <div id="appSection" class="campus-layout hidden">
+    <aside class="left-rail">
+      <div class="rail-header">
+        <div class="crest">GC</div>
+        <div>
+          <strong class="rail-title">Gestión de Campus</strong>
+          <span class="rail-sub">Panel académico</span>
+        </div>
+      </div>
+
+      <nav class="rail-nav" id="tabsNav">
+        <button class="rail-btn active" data-tab="materias" type="button">
+          <span class="rail-bullet"></span>
+          <span>Materias</span>
+        </button>
+        <button class="rail-btn" data-tab="grupos" type="button">
+          <span class="rail-bullet"></span>
+          <span>Grupos</span>
+        </button>
+        <button class="rail-btn" data-tab="inscripciones" type="button">
+          <span class="rail-bullet"></span>
+          <span>Inscripciones</span>
+        </button>
+        <button class="rail-btn" data-tab="notas" type="button">
+          <span class="rail-bullet"></span>
+          <span>Notas</span>
+        </button>
+        <button class="rail-btn" data-tab="facturas" type="button">
+          <span class="rail-bullet"></span>
+          <span>Facturas</span>
+        </button>
+        <button class="rail-btn admin-only" data-tab="usuarios" type="button">
+          <span class="rail-bullet"></span>
+          <span>Usuarios</span>
+        </button>
       </nav>
 
-      <p id="globalFeedback" class="feedback"></p>
+      <div class="rail-footer">
+        <span id="railNameText" class="rail-foot-label">—</span>
+        <span id="railEmailText" class="rail-foot-sub">—</span>
+      </div>
+    </aside>
 
-      <!-- MATERIAS -->
-      <section id="tab-materias" class="tab-panel active">
-        <div class="grid-2">
-          <div class="card admin-only">
-            <h3>Nueva materia</h3>
-            <form id="materiaForm" class="stack">
-              <input type="text" id="matCodigo" placeholder="Código (ej. SIS301)" required />
-              <input type="text" id="matNombre" placeholder="Nombre de la materia" required />
-              <input type="number" id="matCreditos" min="1" max="20" placeholder="Créditos" required />
-              <input type="text" id="matDescripcion" placeholder="Descripción (opcional)" />
-              <button type="submit" class="btn btn-primary">Crear materia</button>
-            </form>
-          </div>
-          <div class="card">
-            <div class="card-header">
-              <h3>Materias registradas</h3>
-              <button id="refreshMateriasBtn" class="btn btn-small" type="button">Actualizar</button>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr><th>ID</th><th>Código</th><th>Nombre</th><th>Créditos</th><th>Acciones</th></tr>
-                </thead>
-                <tbody id="materiasBody"></tbody>
-              </table>
-            </div>
-          </div>
+    <div class="main-column">
+      <header class="top-strip">
+        <div>
+          <h2 id="pageTitle" class="module-heading">Materias</h2>
+          <p id="pageSubtitle" class="module-desc">Catálogo académico y créditos por asignatura</p>
         </div>
-      </section>
 
-      <!-- GRUPOS -->
-      <section id="tab-grupos" class="tab-panel">
-        <div class="grid-2">
-          <div class="card admin-only">
-            <h3>Nuevo grupo</h3>
-            <form id="grupoForm" class="stack">
-              <input type="number" id="grpMateriaId" min="1" placeholder="ID Materia" required />
-              <input type="number" id="grpPeriodoId" min="1" placeholder="ID Periodo" required />
-              <input type="number" id="grpDocenteId" min="1" placeholder="ID Docente" required />
-              <input type="text" id="grpCodigo" placeholder="Código grupo (ej. G1)" required />
-              <input type="number" id="grpCupo" min="1" max="500" placeholder="Cupo máximo" required />
-              <input type="text" id="grpHorario" placeholder="Horario (ej. Lun-Mie 08:00-10:00)" required />
-              <button type="submit" class="btn btn-primary">Crear grupo</button>
-            </form>
-          </div>
-          <div class="card">
-            <div class="card-header">
-              <h3>Grupos disponibles</h3>
-              <button id="refreshGruposBtn" class="btn btn-small" type="button">Actualizar</button>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr><th>ID</th><th>Materia</th><th>Grupo</th><th>Docente</th><th>Cupo</th><th>Horario</th><th>Acciones</th></tr>
-                </thead>
-                <tbody id="gruposBody"></tbody>
-              </table>
-            </div>
-          </div>
+        <div id="sessionBar" class="session-controls">
+          <span class="live-chip">
+            <span class="live-dot"></span>
+            Conectado
+          </span>
+          <span id="userBadge" class="identity-chip"></span>
+          <button id="logoutBtn" class="btn btn-ghost" type="button">Cerrar sesión</button>
         </div>
-      </section>
+      </header>
 
-      <!-- INSCRIPCIONES -->
-      <section id="tab-inscripciones" class="tab-panel">
-        <div class="grid-2">
-          <div class="card">
-            <h3>Nueva inscripción</h3>
-            <form id="inscripcionForm" class="stack">
-              <input type="number" id="insEstudianteId" min="1" placeholder="ID Estudiante" required />
-              <input type="number" id="insGrupoId" min="1" placeholder="ID Grupo" required />
-              <input type="text" id="insEstado" value="INSCRITO" placeholder="Estado" />
-              <button type="submit" class="btn btn-primary">Inscribir</button>
-            </form>
-          </div>
-          <div class="card">
-            <div class="card-header">
-              <h3>Inscripciones</h3>
-              <button id="refreshInscripcionesBtn" class="btn btn-small" type="button">Actualizar</button>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr><th>ID</th><th>Estudiante</th><th>Grupo</th><th>Estado</th><th>Nota</th></tr>
-                </thead>
-                <tbody id="inscripcionesBody"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </section>
+      <main class="stage-body">
+        <div id="globalFeedback" class="banner hidden"></div>
 
-      <!-- NOTAS -->
-      <section id="tab-notas" class="tab-panel">
-        <div class="grid-2">
-          <div class="card staff-only">
-            <h3>Calificar inscripción</h3>
-            <form id="notaForm" class="stack">
-              <input type="number" id="notaInscripcionId" min="1" placeholder="ID Inscripción" required />
-              <input type="number" id="notaValor" step="0.1" min="0" max="5" placeholder="Nota final (0.0 - 5.0)" required />
-              <input type="text" id="notaEstado" placeholder="Estado opcional (APROBADO / REPROBADO)" />
-              <button type="submit" class="btn btn-primary">Guardar calificación</button>
-            </form>
-          </div>
-          <div class="card">
-            <div class="card-header">
-              <h3>Calificaciones</h3>
-              <button id="refreshNotasBtn" class="btn btn-small" type="button">Actualizar</button>
+        <section id="tab-materias" class="tab-panel active">
+          <div class="split-grid">
+            <div class="panel admin-only">
+              <h3>Nueva materia</h3>
+              <form id="materiaForm" class="stack">
+                <label>
+                  Código
+                  <input type="text" id="matCodigo" placeholder="Ej. SIS301" required />
+                </label>
+                <label>
+                  Nombre
+                  <input type="text" id="matNombre" placeholder="Nombre de la materia" required />
+                </label>
+                <label>
+                  Créditos
+                  <input type="number" id="matCreditos" min="1" max="20" placeholder="Ej. 3" required />
+                </label>
+                <label>
+                  Descripción
+                  <input type="text" id="matDescripcion" placeholder="Opcional" />
+                </label>
+                <button type="submit" class="btn btn-accent">Crear materia</button>
+              </form>
             </div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr><th>Inscripción</th><th>Estudiante</th><th>Grupo</th><th>Nota</th><th>Estado</th></tr>
-                </thead>
-                <tbody id="notasBody"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </section>
 
-      <!-- FACTURAS -->
-      <section id="tab-facturas" class="tab-panel">
-        <div class="grid-2">
-          <div class="card admin-only">
-            <h3>Emitir factura</h3>
-            <form id="facturaCreateForm" class="stack">
-              <input type="number" id="facEstudianteId" min="1" placeholder="ID Estudiante" required />
-              <input type="number" id="facPeriodoId" min="1" placeholder="ID Periodo" required />
-              <input type="number" id="facMonto" step="0.01" min="0.01" placeholder="Monto" required />
-              <input type="date" id="facVencimiento" required />
-              <input type="text" id="facEstado" value="PENDIENTE" placeholder="Estado" />
-              <input type="text" id="facSoporte" placeholder="Referencia soporte (opcional)" />
-              <button type="submit" class="btn btn-primary">Crear factura</button>
-            </form>
-          </div>
-          <div class="card">
-            <div class="card-header">
-              <h3>Facturas</h3>
-              <button id="refreshFacturasBtn" class="btn btn-small" type="button">Actualizar</button>
-            </div>
-            <p class="helper-text">Usa el <strong>ID Factura</strong> que aparece en la tabla para registrar un soporte de pago existente.</p>
-            <form id="facturaSoporteForm" class="inline-form">
-              <input type="number" id="soporteFacturaId" min="1" placeholder="ID Factura" required />
-              <input type="text" id="soporteRefInput" placeholder="Referencia / soporte de pago" required />
-              <button type="submit" class="btn btn-small">Enviar soporte</button>
-            </form>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr><th>ID Factura</th><th>Estudiante</th><th>Periodo</th><th>Monto</th><th>Estado</th><th>Soporte</th><th>Vence</th></tr>
-                </thead>
-                <tbody id="facturasBody"></tbody>
-              </table>
+            <div class="panel">
+              <div class="panel-top">
+                <h3>Materias registradas</h3>
+                <button id="refreshMateriasBtn" class="btn btn-subtle" type="button">Actualizar</button>
+              </div>
+              <div class="table-box">
+                <table>
+                  <thead>
+                    <tr><th>ID</th><th>Código</th><th>Nombre</th><th>Créditos</th><th>Acciones</th></tr>
+                  </thead>
+                  <tbody id="materiasBody"></tbody>
+                </table>
+              </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <!-- USUARIOS (SOLO ADMINISTRATIVO) -->
-      <section id="tab-usuarios" class="tab-panel admin-only">
-        <div class="grid-2">
-          <div class="stack">
-            <div class="card">
-              <h3>Crear usuario</h3>
-              <form id="usuarioCreateForm" class="stack">
-                <input type="text" id="usrCodigo" placeholder="Código institucional (ej. EST-2026-01)" required />
-                <input type="email" id="usrCorreo" placeholder="correo@universidad.edu.co" required />
-                <input type="text" id="usrNombre" placeholder="Nombre completo" required />
-                <input type="password" id="usrPassword" minlength="8" placeholder="Contraseña (mín. 8 caracteres)" required />
-                <input type="text" id="usrTelefono" placeholder="Teléfono (opcional)" />
-                <input type="text" id="usrDireccion" placeholder="Dirección (opcional)" />
-                <input type="text" id="usrEmergencia" placeholder="Contacto emergencia (opcional)" />
-                <div class="roles-box">
-                  <span class="roles-label">Roles iniciales:</span>
-                  <div id="usrRolesChecks" class="checks-row">
-                    <label class="check-item"><input type="checkbox" value="ESTUDIANTE" checked /> ESTUDIANTE</label>
-                    <label class="check-item"><input type="checkbox" value="DOCENTE" /> DOCENTE</label>
-                    <label class="check-item"><input type="checkbox" value="ADMINISTRATIVO" /> ADMINISTRATIVO</label>
+        <section id="tab-grupos" class="tab-panel">
+          <div class="split-grid">
+            <div class="stack admin-only">
+              <div class="panel">
+                <h3>Asignar materia a docente</h3>
+                <p class="muted-note">Crea un grupo con materia, ID de periodo (entero, ej. <code>1</code>) y docente.</p>
+                <form id="grupoForm" class="stack">
+                  <label>
+                    ID Materia
+                    <input type="number" id="grpMateriaId" min="1" placeholder="Ej. 1" required />
+                  </label>
+                  <label>
+                    ID Periodo (número entero)
+                    <input type="number" id="grpPeriodoId" min="1" placeholder="Ej. 1" required />
+                  </label>
+                  <label>
+                    ID Docente
+                    <input type="number" id="grpDocenteId" min="1" placeholder="Ej. 3" required />
+                  </label>
+                  <label>
+                    Código grupo
+                    <input type="text" id="grpCodigo" placeholder="Ej. G1" required />
+                  </label>
+                  <label>
+                    Cupo máximo
+                    <input type="number" id="grpCupo" min="1" max="500" placeholder="Ej. 30" required />
+                  </label>
+                  <label>
+                    Horario
+                    <input type="text" id="grpHorario" placeholder="Ej. Lun-Mie 08:00-10:00" required />
+                  </label>
+                  <button type="submit" class="btn btn-accent">Asignar y crear grupo</button>
+                </form>
+              </div>
+
+              <div class="panel">
+                <h3>Reasignar grupo existente</h3>
+                <p class="muted-note">Actualiza docente, materia u horario de un grupo ya creado.</p>
+                <form id="grupoReasignarForm" class="stack">
+                  <label>
+                    ID Grupo
+                    <input type="number" id="reasigGrupoId" min="1" placeholder="Ej. 1" required />
+                  </label>
+                  <label>
+                    Nuevo ID Docente (opcional)
+                    <input type="number" id="reasigDocenteId" min="1" placeholder="Ej. 4" />
+                  </label>
+                  <label>
+                    Nuevo ID Materia (opcional)
+                    <input type="number" id="reasigMateriaId" min="1" placeholder="Ej. 2" />
+                  </label>
+                  <label>
+                    Nuevo horario (opcional)
+                    <input type="text" id="reasigHorario" placeholder="Ej. Mar-Jue 10:00-12:00" />
+                  </label>
+                  <button type="submit" class="btn btn-accent">Guardar reasignación</button>
+                </form>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-top">
+                <h3>Grupos y asignaciones</h3>
+                <button id="refreshGruposBtn" class="btn btn-subtle" type="button">Actualizar</button>
+              </div>
+              <div class="table-box">
+                <table>
+                  <thead>
+                    <tr><th>ID</th><th>Materia</th><th>Grupo</th><th>Docente</th><th>Periodo</th><th>Cupo</th><th>Horario</th><th>Acciones</th></tr>
+                  </thead>
+                  <tbody id="gruposBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="tab-inscripciones" class="tab-panel">
+          <div class="split-grid">
+            <div class="panel">
+              <h3>Nueva inscripción</h3>
+              <form id="inscripcionForm" class="stack">
+                <label>
+                  ID Estudiante
+                  <input type="number" id="insEstudianteId" min="1" placeholder="ID Estudiante" required />
+                </label>
+                <label>
+                  ID Grupo
+                  <input type="number" id="insGrupoId" min="1" placeholder="ID Grupo" required />
+                </label>
+                <label>
+                  Estado
+                  <input type="text" id="insEstado" value="INSCRITO" placeholder="INSCRITO" />
+                </label>
+                <button type="submit" class="btn btn-accent">Inscribir</button>
+              </form>
+            </div>
+
+            <div class="panel">
+              <div class="panel-top">
+                <h3>Inscripciones</h3>
+                <button id="refreshInscripcionesBtn" class="btn btn-subtle" type="button">Actualizar</button>
+              </div>
+              <div class="table-box">
+                <table>
+                  <thead>
+                    <tr><th>ID</th><th>Estudiante</th><th>Grupo</th><th>Estado</th><th>Nota</th></tr>
+                  </thead>
+                  <tbody id="inscripcionesBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="tab-notas" class="tab-panel">
+          <div class="split-grid">
+            <div class="panel staff-only">
+              <h3>Calificar inscripción</h3>
+              <form id="notaForm" class="stack">
+                <label>
+                  ID Inscripción
+                  <input type="number" id="notaInscripcionId" min="1" placeholder="ID Inscripción" required />
+                </label>
+                <label>
+                  Nota final (0.0 - 5.0)
+                  <input type="number" id="notaValor" step="0.1" min="0" max="5" placeholder="Ej. 4.5" required />
+                </label>
+                <label>
+                  Estado (opcional)
+                  <input type="text" id="notaEstado" placeholder="APROBADO / REPROBADO" />
+                </label>
+                <button type="submit" class="btn btn-accent">Guardar calificación</button>
+              </form>
+            </div>
+
+            <div class="panel">
+              <div class="panel-top">
+                <h3>Calificaciones</h3>
+                <button id="refreshNotasBtn" class="btn btn-subtle" type="button">Actualizar</button>
+              </div>
+              <div class="table-box">
+                <table>
+                  <thead>
+                    <tr><th>Inscripción</th><th>Estudiante</th><th>Grupo</th><th>Nota</th><th>Estado</th></tr>
+                  </thead>
+                  <tbody id="notasBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="tab-facturas" class="tab-panel">
+          <div class="split-grid">
+            <div class="panel admin-only">
+              <h3>Emitir factura</h3>
+              <form id="facturaCreateForm" class="stack">
+                <label>
+                  ID Estudiante
+                  <input type="number" id="facEstudianteId" min="1" placeholder="ID Estudiante" required />
+                </label>
+                <label>
+                  ID Periodo (número entero)
+                  <input type="number" id="facPeriodoId" min="1" placeholder="Ej. 1" required />
+                </label>
+                <label>
+                  Monto
+                  <input type="number" id="facMonto" step="0.01" min="0.01" placeholder="Ej. 1500000" required />
+                </label>
+                <label>
+                  Fecha de vencimiento
+                  <input type="date" id="facVencimiento" required />
+                </label>
+                <label>
+                  Estado
+                  <input type="text" id="facEstado" value="PENDIENTE" placeholder="PENDIENTE" />
+                </label>
+                <label>
+                  Referencia soporte (opcional)
+                  <input type="text" id="facSoporte" placeholder="Ej. REC-001" />
+                </label>
+                <button type="submit" class="btn btn-accent">Crear factura</button>
+              </form>
+            </div>
+
+            <div class="panel">
+              <div class="panel-top">
+                <h3>Facturas</h3>
+                <button id="refreshFacturasBtn" class="btn btn-subtle" type="button">Actualizar</button>
+              </div>
+              <p class="muted-note">Usa el <strong>ID Factura</strong> de la tabla para registrar un soporte de pago.</p>
+              <form id="facturaSoporteForm" class="row-form">
+                <input type="number" id="soporteFacturaId" min="1" placeholder="ID Factura" required />
+                <input type="text" id="soporteRefInput" placeholder="Referencia / soporte de pago" required />
+                <button type="submit" class="btn btn-accent btn-sm">Enviar soporte</button>
+              </form>
+              <div class="table-box">
+                <table>
+                  <thead>
+                    <tr><th>ID Factura</th><th>Estudiante</th><th>Periodo</th><th>Monto</th><th>Estado</th><th>Soporte</th><th>Vence</th></tr>
+                  </thead>
+                  <tbody id="facturasBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="tab-usuarios" class="tab-panel admin-only">
+          <div class="split-grid">
+            <div class="stack">
+              <div class="panel">
+                <h3>Crear usuario</h3>
+                <form id="usuarioCreateForm" class="stack">
+                  <input type="text" id="usrCodigo" placeholder="Código institucional (ej. EST-2026-09)" required />
+                  <input type="email" id="usrCorreo" placeholder="correo@universidad.edu.co" required />
+                  <input type="text" id="usrNombre" placeholder="Nombre completo" required />
+                  <input type="password" id="usrPassword" minlength="8" placeholder="Contraseña (mín. 8 caracteres)" required />
+                  <input type="text" id="usrTelefono" placeholder="Teléfono (opcional)" />
+                  <input type="text" id="usrDireccion" placeholder="Dirección (opcional)" />
+                  <input type="text" id="usrEmergencia" placeholder="Contacto emergencia (opcional)" />
+                  <div class="role-picker">
+                    <span class="role-picker-title">Roles iniciales:</span>
+                    <div id="usrRolesChecks" class="role-checks">
+                      <label class="role-check"><input type="checkbox" value="ESTUDIANTE" checked /> ESTUDIANTE</label>
+                      <label class="role-check"><input type="checkbox" value="DOCENTE" /> DOCENTE</label>
+                      <label class="role-check"><input type="checkbox" value="ADMINISTRATIVO" /> ADMINISTRATIVO</label>
+                    </div>
                   </div>
-                </div>
-                <button type="submit" class="btn btn-primary">Crear usuario</button>
-              </form>
+                  <button type="submit" class="btn btn-accent">Crear usuario</button>
+                </form>
+              </div>
+
+              <div class="panel">
+                <h3>Asignar / cambiar contraseña</h3>
+                <form id="usuarioPasswordForm" class="stack">
+                  <input type="number" id="pwdUsuarioId" min="1" placeholder="ID Usuario" required />
+                  <input type="password" id="pwdNueva" minlength="8" placeholder="Nueva contraseña (mín. 8 caracteres)" required />
+                  <button type="submit" class="btn btn-accent">Actualizar contraseña</button>
+                </form>
+              </div>
+
+              <div class="panel">
+                <h3>Asignar / actualizar roles</h3>
+                <form id="usuarioRolesForm" class="stack">
+                  <input type="number" id="rolUsuarioId" min="1" placeholder="ID Usuario" required />
+                  <input type="text" id="rolListaInput" placeholder="Roles separados por coma (ej. ESTUDIANTE, DOCENTE)" required />
+                  <button type="submit" class="btn btn-accent">Actualizar roles</button>
+                </form>
+              </div>
             </div>
 
-            <div class="card">
-              <h3>Asignar / cambiar contraseña</h3>
-              <form id="usuarioPasswordForm" class="stack">
-                <input type="number" id="pwdUsuarioId" min="1" placeholder="ID Usuario" required />
-                <input type="password" id="pwdNueva" minlength="8" placeholder="Nueva contraseña (mín. 8 caracteres)" required />
-                <button type="submit" class="btn btn-primary">Actualizar contraseña</button>
-              </form>
-            </div>
-
-            <div class="card">
-              <h3>Asignar / actualizar roles</h3>
-              <form id="usuarioRolesForm" class="stack">
-                <input type="number" id="rolUsuarioId" min="1" placeholder="ID Usuario" required />
-                <input type="text" id="rolListaInput" placeholder="Roles separados por coma (ej. ESTUDIANTE, DOCENTE)" required />
-                <button type="submit" class="btn btn-primary">Actualizar roles</button>
-              </form>
+            <div class="panel">
+              <div class="panel-top">
+                <h3>Usuarios registrados</h3>
+                <button id="refreshUsuariosBtn" class="btn btn-subtle" type="button">Actualizar</button>
+              </div>
+              <div class="table-box">
+                <table>
+                  <thead>
+                    <tr><th>ID</th><th>Código</th><th>Nombre</th><th>Correo</th><th>Roles</th><th>Activo</th></tr>
+                  </thead>
+                  <tbody id="usuariosBody"></tbody>
+                </table>
+              </div>
             </div>
           </div>
-
-          <div class="card">
-            <div class="card-header">
-              <h3>Usuarios registrados</h3>
-              <button id="refreshUsuariosBtn" class="btn btn-small" type="button">Actualizar</button>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr><th>ID</th><th>Código</th><th>Nombre</th><th>Correo</th><th>Roles</th><th>Activo</th></tr>
-                </thead>
-                <tbody id="usuariosBody"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </section>
-    </section>
-  </main>
+        </section>
+      </main>
+    </div>
+  </div>
 
   <script src="app.js"></script>
 </body>
