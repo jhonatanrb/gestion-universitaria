@@ -288,12 +288,12 @@
         </section>
 
         <section id="tab-notas" class="tab-panel">
-          <div id="docenteNotasWorkspace" class="stack hidden">
+          <div id="staffNotasWorkspace" class="stack hidden">
             <div class="panel">
               <div class="panel-top">
                 <div>
-                  <h3>1. Selecciona una materia asignada</h3>
-                  <p class="muted-note">Elige la asignatura en la que deseas registrar o actualizar notas (1.0 a 5.0).</p>
+                  <h3 id="staffNotasPaso1Title">1. Selecciona una materia</h3>
+                  <p id="staffNotasPaso1Sub" class="muted-note">Elige la asignatura en la que deseas registrar o modificar notas (1.0 a 5.0).</p>
                 </div>
                 <button id="refreshDocenteNotasBtn" class="btn btn-subtle" type="button">Actualizar materias</button>
               </div>
@@ -327,25 +327,6 @@
           </div>
 
           <div id="defaultNotasGrid" class="split-grid">
-            <div class="panel admin-only">
-              <h3>Calificar inscripción</h3>
-              <form id="notaForm" class="stack">
-                <label>
-                  ID Inscripción
-                  <input type="number" id="notaInscripcionId" min="1" placeholder="ID Inscripción" required />
-                </label>
-                <label>
-                  Nota final (1.0 - 5.0)
-                  <input type="number" id="notaValor" step="0.1" min="1" max="5" placeholder="Ej. 4.5" required />
-                </label>
-                <label>
-                  Estado (opcional)
-                  <input type="text" id="notaEstado" placeholder="APROBADO / REPROBADO" />
-                </label>
-                <button type="submit" class="btn btn-accent">Guardar calificación</button>
-              </form>
-            </div>
-
             <div class="panel">
               <div class="panel-top">
                 <h3>Calificaciones</h3>
