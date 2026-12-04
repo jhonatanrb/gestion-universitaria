@@ -1,4 +1,25 @@
 const DEFAULT_API_URL = "http://127.0.0.1:8000";
+const VALOR_CREDITO_ESTIMADO = 180000;
+
+const SEMESTRE_POR_CODIGO = {
+  "709466": 1, "706051": 1, "709465": 1, "706047": 1, "706123": 1,
+  "709523": 2, "706136": 2, "706129": 2, "706048": 2, "706058": 2,
+  "706148": 3, "706132": 3, "709753": 3, "706119": 3, "707641": 3, "706121": 3, "BD-301": 3,
+  "ADM-401": 4, "MAT-402": 4, "MAT-403": 4, "ING-402": 4, "SIS-405": 4, "706126": 4,
+  "SIS-501": 5, "A-202": 5, "ING-503": 5, "WSM-101": 5, "MAT-505": 5, "SIS-506": 5,
+  "SEG-601": 6, "IA-602": 6, "AMB-603": 6, "ING-604": 6, "UX-605": 6, "DAT-606": 6, "R-501": 6,
+  "ELE-701": 7, "IOT-702": 7, "LEG-703": 7, "EMP-704": 7, "PRY-705": 7, "ARQ-706": 7,
+  "INS-801": 8, "ELE-802": 8, "OPT-803": 8, "GOB-804": 8, "TGR-805": 8,
+  "ELE-901": 9, "ARQ-902": 9, "CLD-903": 9, "OPT-904": 9, "TGR-905": 9,
+};
+
+function inferSemestre(materia) {
+  if (!materia) return 1;
+  const code = String(materia.codigo_materia || "").trim().toUpperCase();
+  if (SEMESTRE_POR_CODIGO[code]) return SEMESTRE_POR_CODIGO[code];
+  if (materia.semestre) return Number(materia.semestre);
+  return 1;
+}
 
 const TAB_META = {
   materias: {
@@ -39,8 +60,12 @@ const state = {
   apiUrl: (localStorage.getItem("gu_api_url") || DEFAULT_API_URL).replace(/\/+$/, ""),
   token: localStorage.getItem("gu_token") || "",
   usuario: safeParseUser(),
+  materias: [],
+  grupos: [],
+  inscripciones: [],
   materiasById: {},
   usuariosById: {},
+  selectedDocenteGrupoId: null,
 };
 
 const el = (id) => document.getElementById(id);
@@ -77,6 +102,13 @@ function getRoles() {
   return new Set(state.usuario?.roles || []);
 }
 
+function getStudentSemestre() {
+  const userId = Number(state.usuario?.id_usuario);
+  const persona = state.usuariosById[userId];
+  const sem = Number(persona?.semestre_actual ?? state.usuario?.semestre_actual ?? 1);
+  return sem >= 1 ? sem : 1;
+}
+
 function isOnlyDocente() {
   const roles = getRoles();
   return roles.has("DOCENTE") && !roles.has("ADMINISTRATIVO");
@@ -106,6 +138,12 @@ function activarTab(tabName) {
       el("pageTitle").textContent = "Mis Asignaciones";
     } else if (realName === "grupos" && isOnlyEstudiante()) {
       el("pageTitle").textContent = "Mis Grupos";
+    } else if (realName === "inscripciones" && isOnlyEstudiante()) {
+      el("pageTitle").textContent = "Nueva Matrícula";
+    } else if (realName === "inscripciones" && isOnlyDocente()) {
+      el("pageTitle").textContent = "Estudiantes Inscritos";
+    } else if (realName === "notas" && isOnlyDocente()) {
+      el("pageTitle").textContent = "Calificar por Materia";
     } else {
       el("pageTitle").textContent = meta.title;
     }
@@ -118,11 +156,17 @@ function activarTab(tabName) {
     } else if (realName === "materias" && !isAdmin && roles.has("DOCENTE")) {
       el("pageSubtitle").textContent = "Materias asignadas a tu cuenta docente";
     } else if (realName === "materias" && !isAdmin && roles.has("ESTUDIANTE")) {
-      el("pageSubtitle").textContent = "Materias matriculadas de tu cuenta";
+      el("pageSubtitle").textContent = `Materias matriculadas (Semestre ${getStudentSemestre()})`;
     } else if (realName === "grupos" && isOnlyDocente()) {
       el("pageSubtitle").textContent = "Materias y grupos asignados a tu cuenta docente";
     } else if (realName === "grupos" && isOnlyEstudiante()) {
-      el("pageSubtitle").textContent = "Grupos en los que te encuentras matriculado";
+      el("pageSubtitle").textContent = `Grupos matriculados (Semestre ${getStudentSemestre()})`;
+    } else if (realName === "inscripciones" && isOnlyEstudiante()) {
+      el("pageSubtitle").textContent = `Plan de 9 semestres — Disponibles en Semestre ${getStudentSemestre()}`;
+    } else if (realName === "inscripciones" && isOnlyDocente()) {
+      el("pageSubtitle").textContent = "Estudiantes inscritos en las materias asignadas a tu cuenta";
+    } else if (realName === "notas" && isOnlyDocente()) {
+      el("pageSubtitle").textContent = "Selecciona una materia asignada y califica de 1.0 a 5.0";
     } else {
       el("pageSubtitle").textContent = meta.subtitle;
     }
@@ -133,6 +177,9 @@ function applyRoleVisibility() {
   const roles = getRoles();
   const isAdmin = roles.has("ADMINISTRATIVO");
   const isStaff = isAdmin || roles.has("DOCENTE");
+  const isEstudiante = roles.has("ESTUDIANTE");
+  const isDocenteSolo = isOnlyDocente();
+  const sem = getStudentSemestre();
 
   document.querySelectorAll(".admin-only").forEach((node) => {
     node.classList.toggle("hidden", !isAdmin);
@@ -141,7 +188,45 @@ function applyRoleVisibility() {
     node.classList.toggle("hidden", !isStaff);
   });
 
-  if (state.usuario?.id_usuario && roles.has("ESTUDIANTE") && !isAdmin) {
+  if (el("inscripcionFormPanel")) {
+    el("inscripcionFormPanel").classList.toggle("hidden", isDocenteSolo);
+  }
+  if (el("inscripcionesTableTitle")) {
+    el("inscripcionesTableTitle").textContent = isDocenteSolo
+      ? "Estudiantes en mis materias asignadas"
+      : "Inscripciones";
+  }
+
+  if (el("docenteNotasWorkspace")) {
+    el("docenteNotasWorkspace").classList.toggle("hidden", !isDocenteSolo);
+  }
+  if (el("defaultNotasGrid")) {
+    el("defaultNotasGrid").classList.toggle("hidden", isDocenteSolo);
+  }
+
+  if (el("inscripcionFormTitle")) {
+    el("inscripcionFormTitle").textContent = isEstudiante && !isAdmin
+      ? "Nueva Matrícula"
+      : `Nueva inscripción`;
+  }
+
+  if (el("semestreEstudianteInfo")) {
+    if (isEstudiante && !isAdmin) {
+      el("semestreEstudianteInfo").textContent = `Semestre actual a cursar: Semestre ${sem} (solo puedes matricular asignaturas de este semestre).`;
+    } else {
+      el("semestreEstudianteInfo").textContent = "";
+    }
+  }
+
+  if (el("planEstudiosPanel")) {
+    el("planEstudiosPanel").classList.toggle("hidden", !(isEstudiante && !isAdmin));
+  }
+
+  if (el("matriculaFacturaBox")) {
+    el("matriculaFacturaBox").classList.toggle("hidden", !(isEstudiante && !isAdmin));
+  }
+
+  if (state.usuario?.id_usuario && isEstudiante && !isAdmin) {
     if (el("insEstudianteId")) el("insEstudianteId").value = state.usuario.id_usuario;
   }
 
@@ -198,16 +283,413 @@ function formatMateriaLabel(idMateria) {
   return `${m.codigo_materia} — ${m.nombre} (#${idMateria})`;
 }
 
+function formatGrupoCorto(idGrupo) {
+  const g = state.grupos.find((item) => Number(item.id_grupo) === Number(idGrupo));
+  if (!g) return `#${idGrupo}`;
+  const m = state.materiasById[Number(g.id_materia)];
+  const matLabel = m ? `${m.codigo_materia} — ${m.nombre}` : `Materia #${g.id_materia}`;
+  return `${matLabel} (${g.codigo_grupo}, #${idGrupo})`;
+}
+
 function formatUsuarioLabel(idUsuario) {
   if (idUsuario == null) return "-";
   const numId = Number(idUsuario);
+  const u = state.usuariosById[numId];
+  if (u) return `${u.nombre_completo} (#${numId})`;
   if (state.usuario && Number(state.usuario.id_usuario) === numId) {
     return `${state.usuario.nombre_completo || state.usuario.correo} (#${numId})`;
   }
-  const u = state.usuariosById[numId];
-  if (!u) return `#${numId}`;
-  return `${u.nombre_completo} (#${numId})`;
+  return `#${numId}`;
 }
+
+function getSemestreUsuarioLabel(idUsuario) {
+  if (idUsuario == null) return "Sem. 1";
+  const numId = Number(idUsuario);
+  const u = state.usuariosById[numId];
+  const sem = Number(u?.semestre_actual ?? (Number(state.usuario?.id_usuario) === numId ? state.usuario?.semestre_actual : 1) ?? 1);
+  return `Sem. ${sem >= 1 ? sem : 1}`;
+}
+
+function calcularEstadoPorNota(nota) {
+  const n = Number(nota);
+  if (Number.isNaN(n)) return "-";
+  return n >= 3.0 ? "APROBADO" : "REPROBADO";
+}
+
+function sanitizePdfText(txt) {
+  return String(txt || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\x20-\x7E]/g, " ")
+    .replace(/([()\\])/g, "\\$1");
+}
+
+function descargarFacturaPdf(factura, creditos, semestre) {
+  const idFactura = factura?.id_factura ?? "NUEVA";
+  const montoNum = Number(factura?.monto ?? creditos * VALOR_CREDITO_ESTIMADO);
+  const montoStr = `$ ${montoNum.toLocaleString("es-CO")} COP`;
+  const fechaEmision = factura?.fecha_emision
+    ? String(factura.fecha_emision).slice(0, 10)
+    : new Date().toISOString().slice(0, 10);
+  const fechaVence = factura?.fecha_vencimiento
+    ? String(factura.fecha_vencimiento).slice(0, 10)
+    : "15 dias";
+  const nombreEst = state.usuario?.nombre_completo || state.usuario?.correo || "Estudiante";
+  const codigoEst = state.usuario?.codigo_institucional || `ID-${state.usuario?.id_usuario || ""}`;
+  const codigoBarrasStr = `FAC-${String(idFactura).padStart(6, "0")}-SEM${semestre}-${creditos}CR`;
+
+  const lines = [];
+  lines.push("BT");
+  lines.push("/F1 18 Tf");
+  lines.push("50 745 Td");
+  lines.push(`(${sanitizePdfText("UNIVERSIDAD NACIONAL / GESTION DE CAMPUS")}) Tj`);
+  lines.push("/F1 12 Tf");
+  lines.push("0 -24 Td");
+  lines.push(`(${sanitizePdfText("FACTURA DE MATRICULA ACADEMICA - INGENIERIA DE SISTEMAS")}) Tj`);
+
+  lines.push("/F1 10 Tf");
+  lines.push("0 -34 Td");
+  lines.push(`(${sanitizePdfText(`Factura Nro: #${idFactura}          Fecha emision: ${fechaEmision}`)}) Tj`);
+  lines.push("0 -18 Td");
+  lines.push(`(${sanitizePdfText(`Estudiante: ${nombreEst} (${codigoEst})`)}) Tj`);
+  lines.push("0 -18 Td");
+  lines.push(`(${sanitizePdfText(`Semestre: ${semestre}                   Fecha vencimiento: ${fechaVence}`)}) Tj`);
+  lines.push("0 -18 Td");
+  lines.push(`(${sanitizePdfText(`Creditos matriculados: ${creditos}    Valor por credito: $ 180.000 COP`)}) Tj`);
+
+  lines.push("/F1 13 Tf");
+  lines.push("0 -30 Td");
+  lines.push(`(${sanitizePdfText(`TOTAL A PAGAR: ${montoStr}   (${factura?.estado || "PENDIENTE"})`)}) Tj`);
+
+  lines.push("/F1 9 Tf");
+  lines.push("0 -55 Td");
+  lines.push(`(${sanitizePdfText(`Codigo de barras de control: ${codigoBarrasStr}`)}) Tj`);
+  lines.push("ET");
+
+  // Codigo de barras decorativo (barras verticales en PDF)
+  let xPos = 50;
+  const barTop = 505;
+  const barHeight = 46;
+  const pattern = "213122131123121321132211312132123112231213112231";
+  for (let i = 0; i < pattern.length; i++) {
+    const w = Number(pattern[i]) * 2.1;
+    if (i % 2 === 0) {
+      lines.push(`${xPos.toFixed(1)} ${barTop} ${w.toFixed(1)} ${barHeight} re f`);
+    }
+    xPos += w + 1.2;
+  }
+
+  lines.push("BT");
+  lines.push("/F1 9 Tf");
+  lines.push(`50 ${barTop - 14} Td`);
+  lines.push(`(${sanitizePdfText(`* ${codigoBarrasStr} *`)}) Tj`);
+  lines.push("ET");
+
+  const streamContent = lines.join("\n");
+  const objects = [];
+  objects.push("1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj");
+  objects.push("2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj");
+  objects.push("3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj");
+  objects.push("4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj");
+  objects.push(`5 0 obj << /Length ${streamContent.length} >> stream\n${streamContent}\nendstream endobj`);
+
+  let pdf = "%PDF-1.4\n";
+  const offsets = [0];
+  for (const obj of objects) {
+    offsets.push(pdf.length);
+    pdf += obj + "\n";
+  }
+  const xrefStart = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n`;
+  pdf += "0000000000 65535 f \n";
+  for (let i = 1; i < offsets.length; i++) {
+    pdf += String(offsets[i]).padStart(10, "0") + " 00000 n \n";
+  }
+  pdf += `trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
+
+  const blob = new Blob([pdf], { type: "application/pdf" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `factura-matricula-${idFactura}.pdf`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function renderPlanEstudiosEstudiante() {
+  const box = el("planSemestresBox");
+  if (!box) return;
+
+  const semActual = getStudentSemestre();
+  const userId = Number(state.usuario?.id_usuario);
+  const gruposByMateria = new Map();
+  state.grupos.forEach((g) => {
+    const idMat = Number(g.id_materia);
+    if (!gruposByMateria.has(idMat)) gruposByMateria.set(idMat, g);
+  });
+
+  const inscritosGrupoIds = new Set(
+    state.inscripciones
+      .filter((i) => Number(i.id_estudiante) === userId)
+      .map((i) => Number(i.id_grupo))
+  );
+
+  let html = "";
+  for (let s = 1; s <= 9; s++) {
+    const materiasSem = state.materias.filter((m) => inferSemestre(m) === s);
+    const isCurrent = s === semActual;
+    const isLocked = s !== semActual;
+
+    const cursosHtml = materiasSem.map((m) => {
+      const grupo = gruposByMateria.get(Number(m.id_materia));
+      const yaInscrito = grupo && inscritosGrupoIds.has(Number(grupo.id_grupo));
+      let actionHtml = `<span class="sem-badge">Bloqueado</span>`;
+
+      if (yaInscrito) {
+        actionHtml = `<span class="pill">Matriculada</span>`;
+      } else if (isCurrent && grupo) {
+        actionHtml = `<button type="button" class="btn btn-accent btn-sm" onclick="seleccionarGrupoMatricula(${grupo.id_grupo})">Matricular (Grupo #${grupo.id_grupo})</button>`;
+      } else if (isCurrent && !grupo) {
+        actionHtml = `<span class="sem-badge">Sin grupo abierto</span>`;
+      }
+
+      return `
+        <div class="sem-course-row">
+          <div>
+            <strong>${m.codigo_materia}</strong> — ${m.nombre} <span class="muted-note">(${m.creditos} cr.)</span>
+          </div>
+          <div>${actionHtml}</div>
+        </div>
+      `;
+    }).join("") || `<div class="muted-note">Sin materias registradas en este semestre.</div>`;
+
+    html += `
+      <div class="sem-card ${isCurrent ? "current-sem" : ""} ${isLocked ? "locked-sem" : ""}">
+        <div class="sem-head">
+          <span class="sem-title">Semestre ${s}</span>
+          <span class="sem-badge">${isCurrent ? "Semestre actual (Disponible)" : "No disponible"}</span>
+        </div>
+        ${cursosHtml}
+      </div>
+    `;
+  }
+
+  box.innerHTML = html;
+  actualizarResumenMatricula();
+}
+
+function actualizarResumenMatricula() {
+  const resumenNode = el("resumenMatriculaTexto");
+  if (!resumenNode) return;
+
+  const userId = Number(state.usuario?.id_usuario);
+  const semActual = getStudentSemestre();
+  const grupoById = new Map(state.grupos.map((g) => [Number(g.id_grupo), g]));
+  const misInsc = state.inscripciones.filter((i) => Number(i.id_estudiante) === userId);
+
+  let creditos = 0;
+  misInsc.forEach((ins) => {
+    const g = grupoById.get(Number(ins.id_grupo));
+    const mat = g ? state.materiasById[Number(g.id_materia)] : null;
+    if (mat) creditos += Number(mat.creditos || 0);
+  });
+
+  if (creditos <= 0) {
+    creditos = state.materias
+      .filter((m) => inferSemestre(m) === semActual)
+      .reduce((acc, m) => acc + Number(m.creditos || 0), 0) || 15;
+  }
+
+  const estimado = creditos * VALOR_CREDITO_ESTIMADO;
+  resumenNode.textContent = `Semestre ${semActual} — ${creditos} créditos estimados — Valor total aproximado: $${estimado.toLocaleString("es-CO")}`;
+}
+
+window.seleccionarGrupoMatricula = (idGrupo) => {
+  if (el("insGrupoId")) {
+    el("insGrupoId").value = idGrupo;
+    el("insGrupoId").focus();
+    showBanner(`Grupo #${idGrupo} seleccionado. Haz clic en "Inscribir" para confirmar tu matrícula.`);
+  }
+};
+
+function renderDocenteNotasWorkspace() {
+  if (!isOnlyDocente()) return;
+  const userId = Number(state.usuario?.id_usuario);
+  const misGrupos = state.grupos.filter((g) => Number(g.id_docente) === userId);
+  const grid = el("docenteMateriasGrid");
+  if (!grid) return;
+
+  if (!misGrupos.length) {
+    grid.innerHTML = `<p class="muted-note">No tienes materias asignadas en este momento.</p>`;
+    el("docenteCalificacionPanel")?.classList.add("hidden");
+    return;
+  }
+
+  if (!state.selectedDocenteGrupoId || !misGrupos.some((g) => Number(g.id_grupo) === Number(state.selectedDocenteGrupoId))) {
+    state.selectedDocenteGrupoId = Number(misGrupos[0].id_grupo);
+  }
+
+  grid.innerHTML = misGrupos.map((g) => {
+    const m = state.materiasById[Number(g.id_materia)];
+    const inscritosCount = state.inscripciones.filter((i) => Number(i.id_grupo) === Number(g.id_grupo)).length;
+    const isSelected = Number(g.id_grupo) === Number(state.selectedDocenteGrupoId);
+    return `
+      <div class="docente-mat-card ${isSelected ? "selected" : ""}" onclick="seleccionarMateriaDocente(${g.id_grupo})">
+        <div>
+          <span class="pill">${m ? m.codigo_materia : `Grupo #${g.id_grupo}`}</span>
+          <h4 style="margin: 0.45rem 0 0.2rem;">${m ? m.nombre : `Materia #${g.id_materia}`}</h4>
+          <p class="muted-note" style="margin:0;">Grupo ${g.codigo_grupo} &middot; ${inscritosCount} estudiante(s)</p>
+        </div>
+        <button type="button" class="btn ${isSelected ? "btn-accent" : "btn-subtle"} btn-sm">
+          ${isSelected ? "Seleccionada" : "Calificar materia"}
+        </button>
+      </div>
+    `;
+  }).join("");
+
+  renderEstudiantesDeMateriaDocente(state.selectedDocenteGrupoId);
+}
+
+window.seleccionarMateriaDocente = (idGrupo) => {
+  state.selectedDocenteGrupoId = Number(idGrupo);
+  renderDocenteNotasWorkspace();
+};
+
+function renderEstudiantesDeMateriaDocente(idGrupo) {
+  const panel = el("docenteCalificacionPanel");
+  const tbody = el("docenteEstudiantesNotasBody");
+  if (!panel || !tbody) return;
+
+  const grupo = state.grupos.find((g) => Number(g.id_grupo) === Number(idGrupo));
+  if (!grupo) {
+    panel.classList.add("hidden");
+    return;
+  }
+
+  const mat = state.materiasById[Number(grupo.id_materia)];
+  if (el("materiaSeleccionadaTitulo")) {
+    el("materiaSeleccionadaTitulo").textContent = mat
+      ? `${mat.codigo_materia} — ${mat.nombre} (${grupo.codigo_grupo})`
+      : `Grupo #${idGrupo}`;
+  }
+
+  const inscritos = state.inscripciones.filter((i) => Number(i.id_grupo) === Number(idGrupo));
+  panel.classList.remove("hidden");
+
+  if (!inscritos.length) {
+    tbody.innerHTML = `<tr><td colspan="6">No hay estudiantes inscritos en esta materia.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = inscritos.map((ins) => {
+    const rawNota = ins.nota_final != null && ins.nota_final !== "" ? Number(ins.nota_final) : "";
+    const estadoCalc = rawNota !== "" ? calcularEstadoPorNota(rawNota) : (ins.estado || "PENDIENTE");
+    const badgeClass = estadoCalc === "APROBADO"
+      ? "pill estado-aprobado"
+      : (estadoCalc === "REPROBADO" ? "pill estado-reprobado" : "pill");
+
+    return `
+      <tr data-ins-id="${ins.id_inscripcion}">
+        <td><strong>#${ins.id_inscripcion}</strong></td>
+        <td>${formatUsuarioLabel(ins.id_estudiante)}</td>
+        <td><span class="pill">${getSemestreUsuarioLabel(ins.id_estudiante)}</span></td>
+        <td>
+          <input
+            type="number"
+            class="nota-input"
+            id="notaInput-${ins.id_inscripcion}"
+            min="1"
+            max="5"
+            step="0.1"
+            value="${rawNota}"
+            placeholder="1.0 - 5.0"
+            oninput="previewEstadoFila(${ins.id_inscripcion}, this.value)"
+          />
+        </td>
+        <td><span id="estadoBadge-${ins.id_inscripcion}" class="${badgeClass}">${estadoCalc}</span></td>
+        <td>
+          <button type="button" class="btn btn-accent btn-sm" onclick="guardarNotaFila(${ins.id_inscripcion})">Guardar</button>
+        </td>
+      </tr>
+    `;
+  }).join("");
+}
+
+window.previewEstadoFila = (idInscripcion, valorStr) => {
+  const badge = el(`estadoBadge-${idInscripcion}`);
+  if (!badge) return;
+  const num = Number(valorStr);
+  if (valorStr === "" || Number.isNaN(num)) {
+    badge.textContent = "PENDIENTE";
+    badge.className = "pill";
+    return;
+  }
+  const estado = calcularEstadoPorNota(num);
+  badge.textContent = estado;
+  badge.className = estado === "APROBADO" ? "pill estado-aprobado" : "pill estado-reprobado";
+};
+
+window.guardarNotaFila = async (idInscripcion) => {
+  const input = el(`notaInput-${idInscripcion}`);
+  if (!input) return;
+  const nota = Number(input.value);
+  if (Number.isNaN(nota) || nota < 1 || nota > 5) {
+    showBanner("La nota debe estar entre 1.0 y 5.0.", true);
+    return;
+  }
+  const estadoAuto = calcularEstadoPorNota(nota);
+  try {
+    await apiFetch(`/notas/${idInscripcion}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        nota_final: nota,
+        estado: estadoAuto,
+      }),
+    });
+    await Promise.all([cargarInscripciones(), cargarNotas()]);
+    showBanner(`Nota ${nota.toFixed(1)} guardada (${estadoAuto}) en inscripción #${idInscripcion}.`);
+  } catch (err) {
+    showBanner(err.message, true);
+  }
+};
+
+el("guardarTodasNotasBtn")?.addEventListener("click", async () => {
+  const inputs = Array.from(document.querySelectorAll("#docenteEstudiantesNotasBody .nota-input"));
+  const pendientes = [];
+  for (const inp of inputs) {
+    if (inp.value === "") continue;
+    const nota = Number(inp.value);
+    if (Number.isNaN(nota) || nota < 1 || nota > 5) {
+      showBanner("Revisa que todas las notas ingresadas estén entre 1.0 y 5.0.", true);
+      return;
+    }
+    const idIns = Number(inp.id.replace("notaInput-", ""));
+    pendientes.push({ idIns, nota, estado: calcularEstadoPorNota(nota) });
+  }
+
+  if (!pendientes.length) {
+    showBanner("Escribe al menos una nota entre 1.0 y 5.0 para guardar.", true);
+    return;
+  }
+
+  try {
+    for (const item of pendientes) {
+      await apiFetch(`/notas/${item.idIns}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          nota_final: item.nota,
+          estado: item.estado,
+        }),
+      });
+    }
+    await Promise.all([cargarInscripciones(), cargarNotas()]);
+    showBanner(`Se guardaron ${pendientes.length} calificación(es) correctamente.`);
+  } catch (err) {
+    showBanner(err.message, true);
+  }
+});
 
 async function cargarDirectorioPersonas() {
   try {
@@ -220,16 +702,18 @@ async function cargarDirectorioPersonas() {
         id_usuario: id,
         nombre_completo: p.nombre_completo,
         codigo_institucional: p.codigo_institucional,
+        semestre_actual: p.semestre_actual ?? 1,
       };
     });
+    applyRoleVisibility();
   } catch {
-    // Si no existe o no responde, se mantiene lo que haya en state.usuariosById
   }
 }
 
 async function cargarMaterias() {
   try {
     const allMaterias = await apiFetch("/materias");
+    state.materias = allMaterias;
     state.materiasById = {};
     allMaterias.forEach((m) => {
       state.materiasById[m.id_materia] = m;
@@ -245,7 +729,7 @@ async function cargarMaterias() {
     let emptyMsg = "Sin materias registradas";
 
     if (!isAdmin) {
-      const grupos = await apiFetch("/grupos").catch(() => []);
+      const grupos = state.grupos.length ? state.grupos : await apiFetch("/grupos").catch(() => []);
       const grupoToMateria = new Map(
         grupos.map((g) => [Number(g.id_grupo), Number(g.id_materia)])
       );
@@ -260,7 +744,9 @@ async function cargarMaterias() {
       }
 
       if (isEstudiante) {
-        const inscripciones = await apiFetch("/inscripciones").catch(() => []);
+        const inscripciones = state.inscripciones.length
+          ? state.inscripciones
+          : await apiFetch("/inscripciones").catch(() => []);
         inscripciones
           .filter((ins) => Number(ins.id_estudiante) === userId)
           .forEach((ins) => {
@@ -278,20 +764,25 @@ async function cargarMaterias() {
     el("materiasBody").innerHTML = visibleRows.map((m) => `
       <tr>
         <td><strong>#${m.id_materia}</strong></td>
+        <td><span class="pill">Sem. ${inferSemestre(m)}</span></td>
         <td><span class="pill">${m.codigo_materia}</span></td>
         <td>${m.nombre}</td>
         <td>${m.creditos}</td>
         <td>${isAdmin ? `<button class="btn btn-danger" onclick="eliminarMateria(${m.id_materia})">Eliminar</button>` : "-"}</td>
       </tr>
-    `).join("") || `<tr><td colspan="5">${emptyMsg}</td></tr>`;
+    `).join("") || `<tr><td colspan="6">${emptyMsg}</td></tr>`;
+    renderPlanEstudiosEstudiante();
+    renderDocenteNotasWorkspace();
   } catch {
-    el("materiasBody").innerHTML = `<tr><td colspan="5">Sin materias disponibles</td></tr>`;
+    el("materiasBody").innerHTML = `<tr><td colspan="6">Sin materias disponibles</td></tr>`;
   }
 }
 
 async function cargarGrupos() {
   try {
-    let rows = await apiFetch("/grupos");
+    const allGrupos = await apiFetch("/grupos");
+    state.grupos = allGrupos;
+    let rows = allGrupos;
     const roles = getRoles();
     const isAdmin = roles.has("ADMINISTRATIVO");
     const isDocente = roles.has("DOCENTE");
@@ -311,7 +802,9 @@ async function cargarGrupos() {
       }
 
       if (isEstudiante) {
-        const inscripciones = await apiFetch("/inscripciones").catch(() => []);
+        const inscripciones = state.inscripciones.length
+          ? state.inscripciones
+          : await apiFetch("/inscripciones").catch(() => []);
         inscripciones
           .filter((ins) => Number(ins.id_estudiante) === userId)
           .forEach((ins) => allowedGroupIds.add(Number(ins.id_grupo)));
@@ -323,37 +816,59 @@ async function cargarGrupos() {
       rows = rows.filter((g) => allowedGroupIds.has(Number(g.id_grupo)));
     }
 
-    el("gruposBody").innerHTML = rows.map((g) => `
-      <tr>
-        <td><strong>#${g.id_grupo}</strong></td>
-        <td>${formatMateriaLabel(g.id_materia)}</td>
-        <td><span class="pill">${g.codigo_grupo}</span></td>
-        <td>${formatUsuarioLabel(g.id_docente)}</td>
-        <td>#${g.id_periodo}</td>
-        <td>${g.cupo_maximo}</td>
-        <td>${g.horario_texto}</td>
-        <td>${isAdmin ? `<button class="btn btn-danger" onclick="eliminarGrupo(${g.id_grupo})">Eliminar</button>` : "-"}</td>
-      </tr>
-    `).join("") || `<tr><td colspan="8">${emptyMsg}</td></tr>`;
+    el("gruposBody").innerHTML = rows.map((g) => {
+      const semMat = inferSemestre(state.materiasById[Number(g.id_materia)]);
+      return `
+        <tr>
+          <td><strong>#${g.id_grupo}</strong></td>
+          <td><span class="pill">Sem. ${semMat}</span></td>
+          <td>${formatMateriaLabel(g.id_materia)}</td>
+          <td><span class="pill">${g.codigo_grupo}</span></td>
+          <td>${formatUsuarioLabel(g.id_docente)}</td>
+          <td>#${g.id_periodo}</td>
+          <td>${g.cupo_maximo}</td>
+          <td>${g.horario_texto}</td>
+          <td>${isAdmin ? `<button class="btn btn-danger" onclick="eliminarGrupo(${g.id_grupo})">Eliminar</button>` : "-"}</td>
+        </tr>
+      `;
+    }).join("") || `<tr><td colspan="9">${emptyMsg}</td></tr>`;
+    renderPlanEstudiosEstudiante();
+    renderDocenteNotasWorkspace();
   } catch {
-    el("gruposBody").innerHTML = `<tr><td colspan="8">No se pudieron cargar los grupos</td></tr>`;
+    el("gruposBody").innerHTML = `<tr><td colspan="9">No se pudieron cargar los grupos</td></tr>`;
   }
 }
 
 async function cargarInscripciones() {
   try {
-    const rows = await apiFetch("/inscripciones");
+    const allRows = await apiFetch("/inscripciones");
+    state.inscripciones = allRows;
+
+    let rows = allRows;
+    if (isOnlyDocente()) {
+      const userId = Number(state.usuario?.id_usuario);
+      const misGruposIds = new Set(
+        state.grupos
+          .filter((g) => Number(g.id_docente) === userId)
+          .map((g) => Number(g.id_grupo))
+      );
+      rows = allRows.filter((i) => misGruposIds.has(Number(i.id_grupo)));
+    }
+
     el("inscripcionesBody").innerHTML = rows.map((i) => `
       <tr>
         <td><strong>#${i.id_inscripcion}</strong></td>
         <td>${formatUsuarioLabel(i.id_estudiante)}</td>
-        <td>#${i.id_grupo}</td>
+        <td><span class="pill">${getSemestreUsuarioLabel(i.id_estudiante)}</span></td>
+        <td>${formatGrupoCorto(i.id_grupo)}</td>
         <td><span class="pill">${i.estado}</span></td>
         <td>${i.nota_final ?? "-"}</td>
       </tr>
-    `).join("") || `<tr><td colspan="5">Sin inscripciones registradas</td></tr>`;
+    `).join("") || `<tr><td colspan="6">${isOnlyDocente() ? "No hay estudiantes inscritos en tus materias asignadas" : "Sin inscripciones registradas"}</td></tr>`;
+    renderPlanEstudiosEstudiante();
+    renderDocenteNotasWorkspace();
   } catch {
-    el("inscripcionesBody").innerHTML = `<tr><td colspan="5">Sin inscripciones disponibles</td></tr>`;
+    el("inscripcionesBody").innerHTML = `<tr><td colspan="6">Sin inscripciones disponibles</td></tr>`;
   }
 }
 
@@ -364,13 +879,14 @@ async function cargarNotas() {
       <tr>
         <td><strong>#${n.id_inscripcion}</strong></td>
         <td>${formatUsuarioLabel(n.id_estudiante)}</td>
+        <td><span class="pill">${getSemestreUsuarioLabel(n.id_estudiante)}</span></td>
         <td>#${n.id_grupo}</td>
         <td><strong>${n.nota_final ?? "-"}</strong></td>
         <td><span class="pill">${n.estado}</span></td>
       </tr>
-    `).join("") || `<tr><td colspan="5">Sin calificaciones registradas</td></tr>`;
+    `).join("") || `<tr><td colspan="6">Sin calificaciones registradas</td></tr>`;
   } catch {
-    el("notasBody").innerHTML = `<tr><td colspan="5">Sin calificaciones disponibles</td></tr>`;
+    el("notasBody").innerHTML = `<tr><td colspan="6">Sin calificaciones disponibles</td></tr>`;
   }
 }
 
@@ -381,15 +897,16 @@ async function cargarFacturas() {
       <tr>
         <td><strong>#${f.id_factura}</strong></td>
         <td>${formatUsuarioLabel(f.id_estudiante)}</td>
+        <td><span class="pill">${getSemestreUsuarioLabel(f.id_estudiante)}</span></td>
         <td>#${f.id_periodo}</td>
         <td>$${Number(f.monto).toLocaleString("es-CO")}</td>
         <td><span class="pill">${f.estado}</span></td>
         <td>${f.soporte_pago_ref || "-"}</td>
         <td>${f.fecha_vencimiento}</td>
       </tr>
-    `).join("") || `<tr><td colspan="7">Sin facturas registradas para este usuario</td></tr>`;
+    `).join("") || `<tr><td colspan="8">Sin facturas registradas para este usuario</td></tr>`;
   } catch {
-    el("facturasBody").innerHTML = `<tr><td colspan="7">Sin facturas disponibles</td></tr>`;
+    el("facturasBody").innerHTML = `<tr><td colspan="8">Sin facturas disponibles</td></tr>`;
   }
 }
 
@@ -404,6 +921,7 @@ async function cargarUsuarios() {
         ...(state.usuariosById[id] || {}),
         ...u,
         id_usuario: id,
+        semestre_actual: u.semestre_actual ?? 1,
       };
     });
 
@@ -412,13 +930,14 @@ async function cargarUsuarios() {
         <td><strong>#${u.id_usuario}</strong></td>
         <td>${u.codigo_institucional}</td>
         <td>${u.nombre_completo}</td>
+        <td><span class="pill">Sem. ${u.semestre_actual ?? 1}</span></td>
         <td>${u.correo}</td>
         <td>${(u.roles || []).map((r) => `<span class="pill">${r}</span>`).join(" ") || "-"}</td>
         <td>${u.activo ? "Sí" : "No"}</td>
       </tr>
-    `).join("") || `<tr><td colspan="6">Sin usuarios registrados</td></tr>`;
+    `).join("") || `<tr><td colspan="7">Sin usuarios registrados</td></tr>`;
   } catch {
-    el("usuariosBody").innerHTML = `<tr><td colspan="6">Sin usuarios disponibles</td></tr>`;
+    el("usuariosBody").innerHTML = `<tr><td colspan="7">Sin usuarios disponibles</td></tr>`;
   }
 }
 
@@ -434,6 +953,9 @@ async function cargarTodo() {
     cargarNotas(),
     cargarFacturas(),
   ]);
+  await cargarMaterias();
+  await cargarGrupos();
+  await cargarInscripciones();
 }
 
 window.eliminarMateria = async (id) => {
@@ -510,6 +1032,7 @@ el("materiaForm").addEventListener("submit", async (e) => {
       }),
     });
     e.target.reset();
+    if (el("matSemestre")) el("matSemestre").value = 1;
     await cargarMaterias();
     showBanner("Materia creada correctamente.");
   } catch (err) {
@@ -562,37 +1085,88 @@ el("grupoReasignarForm").addEventListener("submit", async (e) => {
 
 el("inscripcionForm").addEventListener("submit", async (e) => {
   e.preventDefault();
+  const idGrupo = Number(el("insGrupoId").value);
+  const roles = getRoles();
+  const isEstudianteSolo = roles.has("ESTUDIANTE") && !roles.has("ADMINISTRATIVO");
+
+  if (isEstudianteSolo) {
+    const grupo = state.grupos.find((g) => Number(g.id_grupo) === idGrupo);
+    const mat = grupo ? state.materiasById[Number(grupo.id_materia)] : null;
+    const semMat = inferSemestre(mat);
+    const semEst = getStudentSemestre();
+    if (semMat !== semEst) {
+      showBanner(`Solo puedes matricular asignaturas de tu semestre actual (Semestre ${semEst}).`, true);
+      return;
+    }
+  }
+
   try {
     await apiFetch("/inscripciones", {
       method: "POST",
       body: JSON.stringify({
         id_estudiante: Number(el("insEstudianteId").value),
-        id_grupo: Number(el("insGrupoId").value),
-        estado: el("insEstado").value.trim() || "INSCRITO",
+        id_grupo: idGrupo,
+        estado: el("insEstado").value.trim() || "INSCRITA",
       }),
     });
-    await cargarInscripciones();
-    showBanner("Inscripción registrada.");
+    await Promise.all([cargarInscripciones(), cargarMaterias(), cargarGrupos()]);
+    showBanner(isEstudianteSolo ? "Matrícula registrada." : `Inscripción registrada.`);
   } catch (err) {
     showBanner(err.message, true);
+  }
+});
+
+el("generarFacturaBtn")?.addEventListener("click", async () => {
+  const semActual = getStudentSemestre();
+  const userId = Number(state.usuario?.id_usuario);
+  const grupoById = new Map(state.grupos.map((g) => [Number(g.id_grupo), g]));
+  const misInsc = state.inscripciones.filter((i) => Number(i.id_estudiante) === userId);
+  let creditos = 0;
+  misInsc.forEach((ins) => {
+    const g = grupoById.get(Number(ins.id_grupo));
+    const mat = g ? state.materiasById[Number(g.id_materia)] : null;
+    if (mat) creditos += Number(mat.creditos || 0);
+  });
+  if (creditos <= 0) {
+    creditos = state.materias
+      .filter((m) => inferSemestre(m) === semActual)
+      .reduce((acc, m) => acc + Number(m.creditos || 0), 0) || 15;
+  }
+
+  try {
+    const res = await apiFetch("/facturas/generar-matricula", {
+      method: "POST",
+      body: JSON.stringify({
+        id_estudiante: userId,
+        valor_credito: VALOR_CREDITO_ESTIMADO,
+      }),
+    });
+    await cargarFacturas();
+    descargarFacturaPdf(res.factura, res.creditos_calculados || creditos, res.semestre_estudiante || semActual);
+    const montoFmt = Number(res.factura?.monto || 0).toLocaleString("es-CO");
+    showBanner(`Factura #${res.factura?.id_factura} generada por $${montoFmt} y descargada en PDF.`);
+  } catch (err) {
+    descargarFacturaPdf(null, creditos, semActual);
+    showBanner(`PDF de factura descargado (aviso: ${err.message})`, true);
   }
 });
 
 el("notaForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const idIns = Number(el("notaInscripcionId").value);
-  const estadoVal = el("notaEstado").value.trim();
+  const notaVal = Number(el("notaValor").value);
+  const estadoVal = el("notaEstado").value.trim() || calcularEstadoPorNota(notaVal);
   try {
     await apiFetch(`/notas/${idIns}`, {
       method: "PUT",
       body: JSON.stringify({
-        nota_final: Number(el("notaValor").value),
-        estado: estadoVal || null,
+        nota_final: notaVal,
+        estado: estadoVal,
       }),
     });
     e.target.reset();
     await Promise.all([cargarNotas(), cargarInscripciones()]);
-    showBanner(`Nota actualizada en inscripción #${idIns}.`);
+    showBanner(`Nota actualizada en inscripción #${idIns} (${estadoVal}).`);
   } catch (err) {
     showBanner(err.message, true);
   }
@@ -716,5 +1290,9 @@ el("refreshInscripcionesBtn").addEventListener("click", cargarInscripciones);
 el("refreshNotasBtn").addEventListener("click", cargarNotas);
 el("refreshFacturasBtn").addEventListener("click", cargarFacturas);
 el("refreshUsuariosBtn").addEventListener("click", cargarUsuarios);
+el("refreshDocenteNotasBtn")?.addEventListener("click", async () => {
+  await Promise.all([cargarGrupos(), cargarInscripciones()]);
+  renderDocenteNotasWorkspace();
+});
 
 renderSession();

@@ -2389,11 +2389,171 @@ def listar_personas(current_user: dict[str, Any] = Depends(get_current_user)):
         with conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
-                SELECT id_usuario, codigo_institucional, nombre_completo
-                FROM usuarios
-                WHERE activo = TRUE
-                ORDER BY id_usuario ASC
+                SELECT
+                    u.id_usuario,
+                    u.codigo_institucional,
+                    u.nombre_completo,
+                    COALESCE(u.semestre_actual, 1) AS semestre_actual,
+                    COALESCE(
+                        ARRAY_AGG(DISTINCT r.nombre_rol) FILTER (WHERE r.nombre_rol IS NOT NULL),
+                        '{}'
+                    ) AS roles
+                FROM usuarios u
+                LEFT JOIN usuario_roles ur ON ur.id_usuario = u.id_usuario
+                LEFT JOIN roles r ON r.id_rol = ur.id_rol
+                WHERE u.activo = TRUE
+                GROUP BY u.id_usuario, u.codigo_institucional, u.nombre_completo, u.semestre_actual
+                ORDER BY u.id_usuario ASC
                 """
             )
             rows = cur.fetchall()
     return {"personas": rows}
+
+
+class GenerarMatriculaFacturaIn(BaseModel):
+    id_estudiante: int | None = None
+    id_periodo: int | None = None
+    id_grupos: list[int] | None = None
+    valor_credito: float = 180000.0
+
+
+@app.post("/facturas/generar-matricula", status_code=201)
+def generar_factura_matricula(
+    payload: GenerarMatriculaFacturaIn,
+    request: Request,
+    current_user: dict[str, Any] = Depends(get_current_user),
+):
+    ip = _get_client_ip(request)
+    roles = set(current_user.get("roles", []))
+    if not (roles & {"ESTUDIANTE", "ADMINISTRATIVO"}):
+        _audit_log(
+            id_usuario=current_user.get("id_usuario"),
+            accion="GENERAR_FACTURA_MATRICULA",
+            recurso_afectado="facturas",
+            ip_origen=ip,
+            resultado="DENEGADO",
+        )
+        raise HTTPException(status_code=403, detail="No autorizado para generar factura de matricula")
+
+    target_student_id = (
+        int(payload.id_estudiante)
+        if ("ADMINISTRATIVO" in roles and payload.id_estudiante is not None)
+        else int(current_user.get("id_usuario"))
+    )
+    valor_credito = max(10000.0, float(payload.valor_credito or 180000.0))
+
+    with get_db_connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT id_usuario, nombre_completo, COALESCE(semestre_actual, 1) AS semestre_actual
+                FROM usuarios
+                WHERE id_usuario = %s
+                """,
+                (target_student_id,),
+            )
+            estudiante = cur.fetchone()
+            if not estudiante:
+                raise HTTPException(status_code=404, detail="Estudiante no encontrado")
+
+            id_periodo = payload.id_periodo
+            if not id_periodo:
+                cur.execute("SELECT id_periodo FROM periodos_academicos WHERE activo = TRUE ORDER BY id_periodo ASC LIMIT 1")
+                p = cur.fetchone()
+                if not p:
+                    cur.execute("SELECT id_periodo FROM periodos_academicos ORDER BY id_periodo ASC LIMIT 1")
+                    p = cur.fetchone()
+                id_periodo = int(p["id_periodo"]) if p else 1
+
+            total_creditos = 0
+            if payload.id_grupos:
+                cur.execute(
+                    """
+                    SELECT COALESCE(SUM(m.creditos), 0) AS creditos
+                    FROM grupos g
+                    JOIN materias m ON m.id_materia = g.id_materia
+                    WHERE g.id_grupo = ANY(%s)
+                    """,
+                    (payload.id_grupos,),
+                )
+                row_cr = cur.fetchone()
+                total_creditos = int(row_cr["creditos"] or 0) if row_cr else 0
+
+            if total_creditos <= 0:
+                cur.execute(
+                    """
+                    SELECT COALESCE(SUM(m.creditos), 0) AS creditos
+                    FROM inscripciones i
+                    JOIN grupos g ON g.id_grupo = i.id_grupo
+                    JOIN materias m ON m.id_materia = g.id_materia
+                    WHERE i.id_estudiante = %s
+                    """,
+                    (target_student_id,),
+                )
+                row_ins = cur.fetchone()
+                total_creditos = int(row_ins["creditos"] or 0) if row_ins else 0
+
+            if total_creditos <= 0:
+                sem_actual = int(estudiante.get("semestre_actual") or 1)
+                cur.execute(
+                    """
+                    SELECT COALESCE(SUM(m.creditos), 0) AS creditos
+                    FROM materias m
+                    WHERE COALESCE(m.semestre, 1) = %s
+                    """,
+                    (sem_actual,),
+                )
+                row_sem = cur.fetchone()
+                total_creditos = int(row_sem["creditos"] or 0) if row_sem else 0
+
+            if total_creditos <= 0:
+                total_creditos = 15
+
+            monto_total = round(float(total_creditos) * valor_credito, 2)
+            if monto_total <= 0:
+                monto_total = valor_credito * 15
+
+            cur.execute(
+                """
+                INSERT INTO facturas (
+                    id_estudiante,
+                    id_periodo,
+                    monto,
+                    estado,
+                    fecha_vencimiento
+                )
+                VALUES (
+                    %s,
+                    %s,
+                    %s,
+                    'PENDIENTE',
+                    (CURRENT_DATE + INTERVAL '15 days')::date
+                )
+                RETURNING
+                    id_factura,
+                    id_estudiante,
+                    id_periodo,
+                    monto,
+                    estado,
+                    soporte_pago_ref,
+                    fecha_vencimiento,
+                    fecha_emision
+                """,
+                (target_student_id, id_periodo, monto_total),
+            )
+            factura_creada = cur.fetchone()
+            conn.commit()
+
+    _audit_log(
+        id_usuario=current_user.get("id_usuario"),
+        accion="GENERAR_FACTURA_MATRICULA",
+        recurso_afectado=f"facturas:{factura_creada['id_factura']}",
+        ip_origen=ip,
+        resultado="EXITOSO",
+    )
+
+    return {
+        "factura": factura_creada,
+        "creditos_calculados": total_creditos,
+        "semestre_estudiante": int(estudiante.get("semestre_actual") or 1),
+    }
