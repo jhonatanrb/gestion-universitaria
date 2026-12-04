@@ -197,11 +197,22 @@ function applyRoleVisibility() {
       : "Inscripciones";
   }
 
-  if (el("docenteNotasWorkspace")) {
-    el("docenteNotasWorkspace").classList.toggle("hidden", !isDocenteSolo);
+  const usaWorkspaceNotas = isDocenteSolo || isAdmin;
+  if (el("staffNotasWorkspace")) {
+    el("staffNotasWorkspace").classList.toggle("hidden", !usaWorkspaceNotas);
+  }
+  if (el("staffNotasPaso1Title")) {
+    el("staffNotasPaso1Title").textContent = isAdmin
+      ? "1. Selecciona una materia existente"
+      : "1. Selecciona una materia asignada";
+  }
+  if (el("staffNotasPaso1Sub")) {
+    el("staffNotasPaso1Sub").textContent = isAdmin
+      ? "Elige cualquiera de las materias/grupos del sistema para registrar o modificar notas (1.0 a 5.0)."
+      : "Elige la asignatura en la que deseas registrar o actualizar notas (1.0 a 5.0).";
   }
   if (el("defaultNotasGrid")) {
-    el("defaultNotasGrid").classList.toggle("hidden", isDocenteSolo);
+    el("defaultNotasGrid").classList.toggle("hidden", isDocenteSolo || isAdmin);
   }
 
   if (el("inscripcionFormTitle")) {
@@ -339,50 +350,189 @@ function descargarFacturaPdf(factura, creditos, semestre) {
   const codigoBarrasStr = `FAC-${String(idFactura).padStart(6, "0")}-SEM${semestre}-${creditos}CR`;
 
   const lines = [];
+
+  const fmtCop = (val) => {
+    const num = Number(val || 0);
+    if (!Number.isFinite(num)) return "$ 0 COP";
+    return "$ " + Math.round(num).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".") + " COP";
+  };
+
+  const creditosNum = Number(creditos || 0);
+  const valorCredNum = 180000;
+  const subtotalNum = creditosNum > 0 ? creditosNum * valorCredNum : Number(factura?.monto || 0);
+  const descuentoNum = 0;
+  const otrosCargosNum = 0;
+  const totalNum = Number(factura?.monto || (subtotalNum - descuentoNum + otrosCargosNum));
+  const estadoStr = String(factura?.estado || "PENDIENTE").toUpperCase();
+
+  // 1. Encabezado principal, linea y subtitulo con buen respiro
   lines.push("BT");
-  lines.push("/F1 18 Tf");
-  lines.push("50 745 Td");
-  lines.push(`(${sanitizePdfText("UNIVERSIDAD NACIONAL / GESTION DE CAMPUS")}) Tj`);
-  lines.push("/F1 12 Tf");
-  lines.push("0 -24 Td");
-  lines.push(`(${sanitizePdfText("FACTURA DE MATRICULA ACADEMICA - INGENIERIA DE SISTEMAS")}) Tj`);
+  lines.push("/F1 15 Tf");
+  lines.push("50 748 Td");
+  lines.push("(FACTURACION / GESTION DE CAMPUS) Tj");
+  lines.push("ET");
 
+  lines.push("0.18 0.25 0.36 RG");
+  lines.push("1.2 w");
+  lines.push("50 732 m 562 732 l S");
+
+  lines.push("BT");
   lines.push("/F1 10 Tf");
-  lines.push("0 -34 Td");
-  lines.push(`(${sanitizePdfText(`Factura Nro: #${idFactura}          Fecha emision: ${fechaEmision}`)}) Tj`);
-  lines.push("0 -18 Td");
+  lines.push("50 714 Td");
+  lines.push(`(${sanitizePdfText("FACTURA DE MATRICULA ACADEMICA - INGENIERIA DE SISTEMAS")}) Tj`);
+  lines.push("ET");
+
+  // 2. Recuadro de datos generales y del estudiante (y: 602 a 698)
+  lines.push("0.75 0.78 0.82 RG");
+  lines.push("0.8 w");
+  lines.push("50 602 512 96 re S");
+
+  lines.push("BT");
+  lines.push("/F1 10 Tf");
+  lines.push("62 679 Td");
+  lines.push(`(${sanitizePdfText(`Factura Nro: #${idFactura}`)}) Tj`);
+  lines.push("ET");
+
+  lines.push("BT");
+  lines.push("/F1 10 Tf");
+  lines.push("295 679 Td");
+  lines.push(`(${sanitizePdfText(`Fecha emision: ${fechaEmision || fechaVence || "N/A"}`)}) Tj`);
+  lines.push("ET");
+
+  lines.push("BT");
+  lines.push("/F1 10 Tf");
+  lines.push("62 659 Td");
   lines.push(`(${sanitizePdfText(`Estudiante: ${nombreEst} (${codigoEst})`)}) Tj`);
-  lines.push("0 -18 Td");
-  lines.push(`(${sanitizePdfText(`Semestre: ${semestre}                   Fecha vencimiento: ${fechaVence}`)}) Tj`);
-  lines.push("0 -18 Td");
-  lines.push(`(${sanitizePdfText(`Creditos matriculados: ${creditos}    Valor por credito: $ 180.000 COP`)}) Tj`);
+  lines.push("ET");
 
-  lines.push("/F1 13 Tf");
-  lines.push("0 -30 Td");
-  lines.push(`(${sanitizePdfText(`TOTAL A PAGAR: ${montoStr}   (${factura?.estado || "PENDIENTE"})`)}) Tj`);
+  lines.push("BT");
+  lines.push("/F1 10 Tf");
+  lines.push("62 639 Td");
+  lines.push(`(${sanitizePdfText(`Semestre: ${semestre}`)}) Tj`);
+  lines.push("ET");
 
+  lines.push("BT");
+  lines.push("/F1 10 Tf");
+  lines.push("195 639 Td");
+  lines.push(`(${sanitizePdfText(`Fecha vencimiento: ${fechaVence}`)}) Tj`);
+  lines.push("ET");
+
+  lines.push("BT");
+  lines.push("/F1 10 Tf");
+  lines.push("420 639 Td");
+  lines.push(`(${sanitizePdfText(`Estado: ${estadoStr}`)}) Tj`);
+  lines.push("ET");
+
+  lines.push("BT");
+  lines.push("/F1 10 Tf");
+  lines.push("62 619 Td");
+  lines.push(`(${sanitizePdfText(`Creditos matriculados: ${creditos}`)}) Tj`);
+  lines.push("ET");
+
+  lines.push("BT");
+  lines.push("/F1 10 Tf");
+  lines.push("295 619 Td");
+  lines.push(`(${sanitizePdfText(`Valor por credito: ${fmtCop(valorCredNum)}`)}) Tj`);
+  lines.push("ET");
+
+  // 3. Recuadro de liquidacion / totales (y: 472 a 584)
+  lines.push("0.95 0.96 0.98 rg");
+  lines.push("50 472 512 112 re f");
+  lines.push("0.75 0.78 0.82 RG");
+  lines.push("0.8 w");
+  lines.push("50 472 512 112 re S");
+  lines.push("62 502 m 550 502 l S");
+
+  lines.push("0 0 0 rg");
+  lines.push("BT");
+  lines.push("/F1 10 Tf");
+  lines.push("62 566 Td");
+  lines.push("(CONCEPTO) Tj");
+  lines.push("ET");
+
+  lines.push("BT");
+  lines.push("/F1 10 Tf");
+  lines.push("420 566 Td");
+  lines.push("(VALOR) Tj");
+  lines.push("ET");
+
+  lines.push("BT");
+  lines.push("/F1 10 Tf");
+  lines.push("62 546 Td");
+  lines.push(`(${sanitizePdfText(`Subtotal matricula (${creditos} creditos)`)}) Tj`);
+  lines.push("ET");
+
+  lines.push("BT");
+  lines.push("/F1 10 Tf");
+  lines.push("420 546 Td");
+  lines.push(`(${sanitizePdfText(fmtCop(subtotalNum))}) Tj`);
+  lines.push("ET");
+
+  lines.push("BT");
+  lines.push("/F1 10 Tf");
+  lines.push("62 528 Td");
+  lines.push("(Descuentos aplicados) Tj");
+  lines.push("ET");
+
+  lines.push("BT");
+  lines.push("/F1 10 Tf");
+  lines.push("420 528 Td");
+  lines.push(`(${sanitizePdfText(fmtCop(descuentoNum))}) Tj`);
+  lines.push("ET");
+
+  lines.push("BT");
+  lines.push("/F1 10 Tf");
+  lines.push("62 510 Td");
+  lines.push("(Otros cargos / derechos) Tj");
+  lines.push("ET");
+
+  lines.push("BT");
+  lines.push("/F1 10 Tf");
+  lines.push("420 510 Td");
+  lines.push(`(${sanitizePdfText(fmtCop(otrosCargosNum))}) Tj`);
+  lines.push("ET");
+
+  lines.push("BT");
+  lines.push("/F1 12 Tf");
+  lines.push("62 484 Td");
+  lines.push(`(${sanitizePdfText(`TOTAL A PAGAR (${estadoStr})`)}) Tj`);
+  lines.push("ET");
+
+  lines.push("BT");
+  lines.push("/F1 12 Tf");
+  lines.push("420 484 Td");
+  lines.push(`(${sanitizePdfText(fmtCop(totalNum))}) Tj`);
+  lines.push("ET");
+
+  // 4. Codigo de barras y texto inferior separados con claridad
+  lines.push("BT");
   lines.push("/F1 9 Tf");
-  lines.push("0 -55 Td");
+  lines.push("50 444 Td");
   lines.push(`(${sanitizePdfText(`Codigo de barras de control: ${codigoBarrasStr}`)}) Tj`);
   lines.push("ET");
 
-  // Codigo de barras decorativo (barras verticales en PDF)
   let xPos = 50;
-  const barTop = 505;
-  const barHeight = 46;
+  const barTop = 428;
+  const barHeight = 44;
   const pattern = "213122131123121321132211312132123112231213112231";
   for (let i = 0; i < pattern.length; i++) {
     const w = Number(pattern[i]) * 2.1;
     if (i % 2 === 0) {
-      lines.push(`${xPos.toFixed(1)} ${barTop} ${w.toFixed(1)} ${barHeight} re f`);
+      lines.push(`${xPos.toFixed(1)} ${barTop - barHeight} ${w.toFixed(1)} ${barHeight} re f`);
     }
     xPos += w + 1.2;
   }
 
   lines.push("BT");
   lines.push("/F1 9 Tf");
-  lines.push(`50 ${barTop - 14} Td`);
+  lines.push(`50 ${barTop - barHeight - 15} Td`);
   lines.push(`(${sanitizePdfText(`* ${codigoBarrasStr} *`)}) Tj`);
+  lines.push("ET");
+
+  lines.push("BT");
+  lines.push("/F1 8 Tf");
+  lines.push(`50 ${barTop - barHeight - 31} Td`);
+  lines.push("(Documento generado por Gestion de Campus - Comprobante de liquidacion academica.) Tj");
   lines.push("ET");
 
   const streamContent = lines.join("\n");
@@ -515,14 +665,17 @@ window.seleccionarGrupoMatricula = (idGrupo) => {
 };
 
 function renderDocenteNotasWorkspace() {
-  if (!isOnlyDocente()) return;
+  const isAdmin = getRoles().has("ADMINISTRATIVO");
+  if (!isOnlyDocente() && !isAdmin) return;
   const userId = Number(state.usuario?.id_usuario);
-  const misGrupos = state.grupos.filter((g) => Number(g.id_docente) === userId);
+  const misGrupos = isAdmin
+    ? state.grupos
+    : state.grupos.filter((g) => Number(g.id_docente) === userId);
   const grid = el("docenteMateriasGrid");
   if (!grid) return;
 
   if (!misGrupos.length) {
-    grid.innerHTML = `<p class="muted-note">No tienes materias asignadas en este momento.</p>`;
+    grid.innerHTML = `<p class="muted-note">${isAdmin ? "No hay materias/grupos registrados en el sistema." : "No tienes materias asignadas en este momento."}</p>`;
     el("docenteCalificacionPanel")?.classList.add("hidden");
     return;
   }
@@ -535,10 +688,12 @@ function renderDocenteNotasWorkspace() {
     const m = state.materiasById[Number(g.id_materia)];
     const inscritosCount = state.inscripciones.filter((i) => Number(i.id_grupo) === Number(g.id_grupo)).length;
     const isSelected = Number(g.id_grupo) === Number(state.selectedDocenteGrupoId);
+    const semLabel = m ? `Sem. ${inferSemestre(m)}` : "";
     return `
       <div class="docente-mat-card ${isSelected ? "selected" : ""}" onclick="seleccionarMateriaDocente(${g.id_grupo})">
         <div>
           <span class="pill">${m ? m.codigo_materia : `Grupo #${g.id_grupo}`}</span>
+          ${semLabel ? `<span class="pill">${semLabel}</span>` : ""}
           <h4 style="margin: 0.45rem 0 0.2rem;">${m ? m.nombre : `Materia #${g.id_materia}`}</h4>
           <p class="muted-note" style="margin:0;">Grupo ${g.codigo_grupo} &middot; ${inscritosCount} estudiante(s)</p>
         </div>
